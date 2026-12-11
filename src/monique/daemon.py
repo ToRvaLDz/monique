@@ -54,6 +54,8 @@ class MonitorDaemon:
         self._using_udev: bool = False
         self._ipc: IPCBackend | None = None
         self._lid_closed: bool | None = None  # None = no lid / not monitored
+        # Un apply ha trattato come chiuso un coperchio non ancora letto
+        self._assumed_lid_closed: bool = False
         self._awaiting_stable: bool = False
         self._asyncio_loop: asyncio.AbstractEventLoop | None = None
 
@@ -214,6 +216,8 @@ class MonitorDaemon:
                 if clamshell:
                     profile = Profile.from_dict(profile.to_dict())
                     undo_clamshell(profile.monitors)
+                    if self._lid_closed is None:
+                        self._assumed_lid_closed = True
                     if self._lid_closed is not False:
                         connected_externals = [
                             m for m in profile.monitors
@@ -357,10 +361,13 @@ class MonitorDaemon:
         """Lid opened or closed: clamshell decisions depend on this state.
 
         The state read at startup is only recorded: the first apply is the
-        one ``_listen`` performs once connected.
+        one ``_listen`` performs once connected.  When that apply ran before
+        this read and treated the lid as closed, an open lid re-applies.
         """
         self._lid_closed = closed
-        if not initial:
+        assumed_closed = self._assumed_lid_closed
+        self._assumed_lid_closed = False
+        if not initial or (assumed_closed and not closed):
             self._request_apply()
 
     def _on_resume(self) -> None:

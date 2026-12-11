@@ -421,6 +421,35 @@ def test_initial_lid_state_is_recorded_without_applying():
     assert scheduled == []
 
 
+def test_open_lid_read_after_an_apply_that_assumed_it_closed_reapplies():
+    """Il primo apply può precedere la lettura iniziale del coperchio: se l'ha
+    trattato come chiuso e invece è aperto, lo schermo interno va riacceso."""
+    loop = asyncio.new_event_loop()
+    try:
+        daemon, scheduled = _daemon_with_loop(loop)
+        daemon._assumed_lid_closed = True
+        daemon._on_lid_change(False, True)
+        loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        loop.close()
+
+    assert daemon._lid_closed is False
+    assert scheduled == [True]
+
+
+def test_closed_lid_read_after_an_apply_that_assumed_it_closed_does_nothing():
+    loop = asyncio.new_event_loop()
+    try:
+        daemon, scheduled = _daemon_with_loop(loop)
+        daemon._assumed_lid_closed = True
+        daemon._on_lid_change(True, True)
+        loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        loop.close()
+
+    assert scheduled == []
+
+
 def test_lid_change_applies():
     loop = asyncio.new_event_loop()
     try:
