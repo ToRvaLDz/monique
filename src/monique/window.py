@@ -19,7 +19,8 @@ from .kanshi_config import kanshi_monitors_path
 from .hyprland import HyprlandIPC
 from .niri import NiriIPC, read_focus_at_startup
 from .sway import SwayIPC
-from .umbriel import UmbrielIPC, env_umbriel_socket, find_umbriel_socket
+from .umbriel import UmbrielIPC
+from .detect import NO_COMPOSITOR_MESSAGE, detect_backend
 from .umbriel_config import restore_config_settings
 from .utils import (
     HYPR_FORMAT_BOTH,
@@ -42,7 +43,6 @@ from .utils import (
 )
 
 import logging
-import os
 import subprocess
 from pathlib import Path
 import time
@@ -59,44 +59,19 @@ _HYPR_FORMAT_CHOICES: tuple[tuple[str, str], ...] = (
 )
 
 
-def _detect_ipc() -> HyprlandIPC | NiriIPC | SwayIPC | UmbrielIPC:
-    """Auto-detect the running compositor and return the appropriate IPC client."""
-    if env_umbriel_socket():
-        return UmbrielIPC()
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        return HyprlandIPC()
-    if os.environ.get("NIRI_SOCKET"):
-        return NiriIPC()
-    if os.environ.get("SWAYSOCK"):
-        return SwayIPC()
+def _detect_ipc() -> tuple[HyprlandIPC | NiriIPC | SwayIPC | UmbrielIPC, bool]:
+    """Return the IPC client for the running compositor and whether one was found.
 
-    # Fallback: scan for compositor sockets in XDG_RUNTIME_DIR
-    xdg = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-
-    hypr_dir = xdg / "hypr"
-    if hypr_dir.is_dir():
-        for child in hypr_dir.iterdir():
-            if child.is_dir() and (child / ".socket.sock").exists():
-                os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = child.name
-                return HyprlandIPC()
-
-    for sock in xdg.glob("niri.*.sock"):
-        if sock.is_socket():
-            os.environ["NIRI_SOCKET"] = str(sock)
-            return NiriIPC()
-
-    for sock in xdg.glob("sway-ipc.*.sock"):
-        if sock.is_socket():
-            os.environ["SWAYSOCK"] = str(sock)
-            return SwayIPC()
-
-    umbriel_sock = find_umbriel_socket(xdg)
-    if umbriel_sock:
-        os.environ["UMBRIEL_SOCKET"] = str(umbriel_sock)
-        return UmbrielIPC()
-
-    # Default fallback
-    return HyprlandIPC()
+    Delega a detect_backend(), l'unica fonte del rilevamento (CLI e daemon
+    compresi).  Senza compositore la finestra riceve comunque un client
+    Hyprland come segnaposto, così i widget si costruiscono, ma il flag a
+    False fa mostrare un messaggio chiaro invece dell'Errno 2 del socket.
+    """
+    ipc = detect_backend()
+    if ipc is None:
+        log.warning(NO_COMPOSITOR_MESSAGE)
+        return HyprlandIPC(), False
+    return ipc, True
 
 
 # Compositori senza workspace rules né migrazione: workspace per monitor, nativi
@@ -194,7 +169,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="Monique", default_width=1100, default_height=700)
-        self._ipc = _detect_ipc()
+        self._ipc, self._compositor_found = _detect_ipc()
         self._profile_mgr = ProfileManager()
         self._monitors: list[MonitorConfig] = []
         self._workspace_rules = []
@@ -806,6 +781,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _load_current_state(self, *, select_profile: bool = False) -> None:
         """Query compositor for current monitor state."""
+        if not self._compositor_found:
+            self._set_status(f"Error: {NO_COMPOSITOR_MESSAGE}")
+            self._toast(NO_COMPOSITOR_MESSAGE)
+            return
         try:
             self._monitors = self._ipc.get_monitors()
             self._place_disabled(self._monitors)
@@ -1278,6 +1257,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_apply_clicked(self, btn) -> None:
         """Apply the current configuration with backup and confirmation."""
+        if not self._compositor_found:
+            self._toast(NO_COMPOSITOR_MESSAGE)
+            return
         profile = Profile(
             name=self._current_profile_name or "applied",
             monitors=list(self._monitors),

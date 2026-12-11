@@ -21,6 +21,11 @@ log = logging.getLogger(__name__)
 
 IPCBackend = HyprlandIPC | NiriIPC | SwayIPC | UmbrielIPC
 
+# Mostrato dalla GUI quando detect_backend() non trova alcun compositore
+NO_COMPOSITOR_MESSAGE = (
+    "No supported compositor detected (Hyprland, Sway, Niri or Umbriel)"
+)
+
 
 def detect_backend() -> IPCBackend | None:
     """Auto-detect the running compositor.
