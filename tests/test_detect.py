@@ -214,3 +214,29 @@ def test_umbriel_is_scanned_after_the_other_compositors(runtime):
     finally:
         live.close()
         niri.close()
+
+
+def _stale_hyprland_instance(runtime: Path) -> None:
+    """A Hyprland session that exited: only ``.socket2.sock`` stays behind."""
+    instance = runtime / "hypr" / "deadbeef_1_2"
+    instance.mkdir(parents=True)
+    _stale(instance / ".socket2.sock")
+
+
+def test_stale_hyprland_dir_does_not_hide_umbriel(runtime):
+    # Issue #61: su Umbriel una vecchia sessione Hyprland lascia la sua
+    # cartella; il rilevamento deve trovare Umbriel, non un Hyprland morto
+    _stale_hyprland_instance(runtime)
+    live = _listening(runtime / "umbriel-wayland-0.sock")
+    try:
+        assert isinstance(detect_backend(), UmbrielIPC)
+    finally:
+        live.close()
+
+
+def test_stale_hyprland_dir_alone_is_no_compositor(runtime):
+    # Senza compositore vivo il risultato è None, mai un client Hyprland
+    # che fallirebbe con Errno 2 sul socket mancante
+    _stale_hyprland_instance(runtime)
+
+    assert detect_backend() is None
