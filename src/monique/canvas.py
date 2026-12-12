@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import math
-
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, GObject
+gi.require_version("Adw", "1")
+from gi.repository import Gtk, GObject, Adw
 
+from .canvas_draw import draw_background, draw_card
+from .canvas_palette import DEFAULT_ACCENT, Palette, canvas_palette
 from .models import MonitorConfig, PositionMode
 
 
@@ -16,18 +17,10 @@ SNAP_DISTANCE = 12
 # Minimum scale factor for zoom
 MIN_ZOOM = 0.05
 MAX_ZOOM = 3.0
-
-# Colors
-COLOR_BG = (0.12, 0.12, 0.14)
-COLOR_GRID = (0.18, 0.18, 0.20)
-COLOR_MONITOR = (0.22, 0.24, 0.28)
-COLOR_MONITOR_BORDER = (0.4, 0.42, 0.46)
-COLOR_SELECTED = (0.26, 0.52, 0.96)
-COLOR_SELECTED_FILL = (0.20, 0.35, 0.55)
-COLOR_DISABLED = (0.5, 0.2, 0.2)
-COLOR_CLAMSHELL = (0.55, 0.45, 0.15)
-COLOR_TEXT = (0.9, 0.9, 0.92)
-COLOR_TEXT_DIM = (0.6, 0.62, 0.64)
+# Margine attorno ai monitor quando si adatta la vista
+FIT_MARGIN = 80
+# Fattore dei pulsanti zoom (la rotella usa 1.15)
+ZOOM_STEP = 1.25
 
 
 class MonitorCanvas(Gtk.DrawingArea):
@@ -39,6 +32,7 @@ class MonitorCanvas(Gtk.DrawingArea):
         "monitor-selected": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
         "monitor-moved": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
         "monitor-double-clicked": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
+        "zoom-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self) -> None:
@@ -50,6 +44,16 @@ class MonitorCanvas(Gtk.DrawingArea):
         self._zoom: float = 0.15
         self._pan_x: float = 0.0
         self._pan_y: float = 0.0
+        self._fit_pending: bool = False
+        self._last_percent: int = -1
+
+        # Tema: palette ricalcolata al cambio di scuro/chiaro e di accento
+        self._palette: Palette = canvas_palette(False)
+        self._style = Adw.StyleManager.get_default()
+        self._style.connect("notify::dark", self._on_theme_changed)
+        if self._has_accent():
+            self._style.connect("notify::accent-color-rgba", self._on_theme_changed)
+        self._on_theme_changed()
 
         # Drag state
         self._dragging: bool = False
@@ -66,6 +70,7 @@ class MonitorCanvas(Gtk.DrawingArea):
         self._pan_orig_py: float = 0
 
         self.set_draw_func(self._draw)
+        self.connect("resize", self._on_resize)
         self.set_hexpand(True)
         self.set_vexpand(True)
 
@@ -113,6 +118,7 @@ class MonitorCanvas(Gtk.DrawingArea):
             self._selected = len(value) - 1 if value else -1
         self._auto_fit()
         self.queue_draw()
+        self._notify_zoom()
 
     @property
     def selected_index(self) -> int:
@@ -151,32 +157,100 @@ class MonitorCanvas(Gtk.DrawingArea):
         self._pan_y = h / 2 - cy * self._zoom
         self.queue_draw()
 
-    def _auto_fit(self) -> None:
-        """Auto-fit zoom and pan to show all monitors."""
-        if not self._monitors:
-            return
+    # ── Tema ─────────────────────────────────────────────────────────
+
+    def _has_accent(self) -> bool:
+        """L'accento di sistema esiste da libadwaita 1.6."""
+        return self._style.find_property("accent-color-rgba") is not None
+
+    def _on_theme_changed(self, *args) -> None:
+        accent = DEFAULT_ACCENT
+        if self._has_accent():
+            rgba = self._style.get_accent_color_rgba()
+            accent = (rgba.red, rgba.green, rgba.blue)
+        self._palette = canvas_palette(self._style.get_dark(), accent)
+        self.queue_draw()
+
+    # ── Zoom ─────────────────────────────────────────────────────────
+
+    def _fit_params(self) -> tuple[float, float, float] | None:
+        """Zoom e pan che mostrano tutti i monitor nella dimensione attuale."""
+        w, h = self.get_width(), self.get_height()
+        if not self._monitors or not w or not h:
+            return None
         min_x = min(m.x for m in self._monitors)
         min_y = min(m.y for m in self._monitors)
         max_x = max(m.x + m.logical_width for m in self._monitors)
         max_y = max(m.y + m.logical_height for m in self._monitors)
-
-        w = self.get_width() or 800
-        h = self.get_height() or 600
-
         span_x = max_x - min_x
         span_y = max_y - min_y
         if span_x <= 0 or span_y <= 0:
-            return
-
-        margin = 80
-        zoom_x = (w - margin * 2) / span_x
-        zoom_y = (h - margin * 2) / span_y
-        self._zoom = max(MIN_ZOOM, min(MAX_ZOOM, min(zoom_x, zoom_y)))
-
+            return None
+        zoom_x = (w - FIT_MARGIN * 2) / span_x
+        zoom_y = (h - FIT_MARGIN * 2) / span_y
+        zoom = max(MIN_ZOOM, min(MAX_ZOOM, min(zoom_x, zoom_y)))
         cx = (min_x + max_x) / 2
         cy = (min_y + max_y) / 2
-        self._pan_x = w / 2 - cx * self._zoom
-        self._pan_y = h / 2 - cy * self._zoom
+        return zoom, w / 2 - cx * zoom, h / 2 - cy * zoom
+
+    def _auto_fit(self) -> None:
+        """Fit the view now, or on the first allocation when there is none yet."""
+        if not self._monitors:
+            return
+        if not self.get_width() or not self.get_height():
+            self._fit_pending = True
+            return
+        self.fit()
+
+    def _on_resize(self, area, width: int, height: int) -> None:
+        if self._fit_pending and width and height:
+            self._fit_pending = False
+            self.fit()
+        self._notify_zoom()
+
+    @property
+    def zoom_percent(self) -> int:
+        """Zoom relativo all'adattamento: 100 significa tutti i monitor in vista."""
+        params = self._fit_params()
+        if params is None or params[0] <= 0:
+            return 100
+        return round(100 * self._zoom / params[0])
+
+    def _notify_zoom(self) -> None:
+        percent = self.zoom_percent
+        if percent != self._last_percent:
+            self._last_percent = percent
+            self.emit("zoom-changed")
+
+    def _zoom_around_center(self, new_zoom: float) -> None:
+        new_zoom = max(MIN_ZOOM, min(MAX_ZOOM, new_zoom))
+        cx, cy = self.get_width() / 2, self.get_height() / 2
+        self._pan_x = cx - (cx - self._pan_x) * (new_zoom / self._zoom)
+        self._pan_y = cy - (cy - self._pan_y) * (new_zoom / self._zoom)
+        self._zoom = new_zoom
+        self.queue_draw()
+        self._notify_zoom()
+
+    def zoom_in(self) -> None:
+        self._zoom_around_center(self._zoom * ZOOM_STEP)
+
+    def zoom_out(self) -> None:
+        self._zoom_around_center(self._zoom / ZOOM_STEP)
+
+    def reset_zoom(self) -> None:
+        """Torna al 100% (zoom di adattamento) attorno al centro della vista."""
+        params = self._fit_params()
+        if params is not None:
+            self._zoom_around_center(params[0])
+
+    def fit(self) -> None:
+        """Adatta zoom e pan per mostrare tutti i monitor, centrati."""
+        params = self._fit_params()
+        if params is None:
+            return
+        self._zoom, self._pan_x, self._pan_y = params
+        self.queue_draw()
+        self._notify_zoom()
 
     def _screen_to_logical(self, sx: float, sy: float) -> tuple[float, float]:
         """Convert screen coordinates to logical monitor coordinates."""
@@ -312,181 +386,26 @@ class MonitorCanvas(Gtk.DrawingArea):
 
     def _on_scroll(self, controller: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
         factor = 1.15 if dy < 0 else 1 / 1.15
-        new_zoom = self._zoom * factor
-        new_zoom = max(MIN_ZOOM, min(MAX_ZOOM, new_zoom))
-
-        # Zoom toward cursor position
-        # Get the current cursor position from the allocation center as fallback
-        w = self.get_width()
-        h = self.get_height()
-        cx, cy = w / 2, h / 2
-
-        # Adjust pan to zoom toward center
-        self._pan_x = cx - (cx - self._pan_x) * (new_zoom / self._zoom)
-        self._pan_y = cy - (cy - self._pan_y) * (new_zoom / self._zoom)
-        self._zoom = new_zoom
-        self.queue_draw()
+        self._zoom_around_center(self._zoom * factor)
         return True
 
     # ── Drawing ──────────────────────────────────────────────────────
 
     def _draw(self, area: Gtk.DrawingArea, cr, width: int, height: int) -> None:
-        # Background
-        cr.set_source_rgb(*COLOR_BG)
-        cr.paint()
+        pal = self._palette
+        draw_background(cr, width, height, pal, self._pan_x, self._pan_y)
 
-        # Grid
-        self._draw_grid(cr, width, height)
-
-        # Monitors
-        for i, m in enumerate(self._monitors):
-            self._draw_monitor(cr, m, i == self._selected, i in self._clamshell_indices)
-
-    def _draw_grid(self, cr, width: int, height: int) -> None:
-        cr.set_source_rgb(*COLOR_GRID)
-        cr.set_line_width(0.5)
-
-        # Determine grid spacing in logical coords
-        base_spacing = 500  # logical pixels
-        spacing = base_spacing * self._zoom
-
-        # Ensure grid isn't too dense or too sparse
-        while spacing < 30:
-            spacing *= 2
-        while spacing > 200:
-            spacing /= 2
-
-        # Draw vertical lines
-        start_x = self._pan_x % spacing
-        x = start_x
-        while x < width:
-            cr.move_to(x, 0)
-            cr.line_to(x, height)
-            x += spacing
-
-        # Draw horizontal lines
-        start_y = self._pan_y % spacing
-        y = start_y
-        while y < height:
-            cr.move_to(0, y)
-            cr.line_to(width, y)
-            y += spacing
-
-        cr.stroke()
-
-    def _draw_monitor(self, cr, m: MonitorConfig, selected: bool, clamshell: bool = False) -> None:
-        sx, sy = self._logical_to_screen(m.x, m.y)
-        sw = m.logical_width * self._zoom
-        sh = m.logical_height * self._zoom
-
-        # Fill
-        if clamshell:
-            cr.set_source_rgb(*COLOR_CLAMSHELL)
-        elif not m.enabled:
-            cr.set_source_rgb(*COLOR_DISABLED)
-        elif selected:
-            cr.set_source_rgb(*COLOR_SELECTED_FILL)
-        else:
-            cr.set_source_rgb(*COLOR_MONITOR)
-
-        _rounded_rect(cr, sx, sy, sw, sh, 4)
-        cr.fill()
-
-        # Border
-        if selected:
-            cr.set_source_rgb(*COLOR_SELECTED)
-            cr.set_line_width(2.5)
-        else:
-            cr.set_source_rgb(*COLOR_MONITOR_BORDER)
-            cr.set_line_width(1.0)
-
-        _rounded_rect(cr, sx, sy, sw, sh, 4)
-        cr.stroke()
-
-        # Text (only if monitor is big enough)
-        if sw > 40 and sh > 20:
-            self._draw_monitor_text(cr, m, sx, sy, sw, sh)
-
-    def _draw_monitor_text(self, cr, m: MonitorConfig, sx: float, sy: float, sw: float, sh: float) -> None:
-        # Clip text to monitor rectangle
-        cr.save()
-        padding = 6
-        cr.rectangle(sx + padding, sy + padding, sw - padding * 2, sh - padding * 2)
-        cr.clip()
-
-        # Name — show description when enabled, fall back to port name
-        name = (m.description if self._use_description and m.description else m.name) or "?"
-        font_size = min(14, max(8, sw / 10))
-        cr.set_font_size(font_size)
-
-        max_text_w = sw - padding * 2
-        name_lines = self._wrap_text(cr, name, max_text_w, max_lines=4)
-        line_height = font_size * 1.3
-
-        # Resolution line
-        res_text = f"{m.width}x{m.height}"
-        font_size_small = min(10, max(6, sw / 14))
-
-        # Vertical centering: name block + gap + resolution
-        gap = 4
-        name_block_h = len(name_lines) * line_height
-        total_h = name_block_h + gap + font_size_small
-        base_y = sy + (sh - total_h) / 2 + font_size
-
-        # Draw name lines (centered)
-        cr.set_source_rgb(*COLOR_TEXT)
-        cr.set_font_size(font_size)
-        for i, line in enumerate(name_lines):
-            extents = cr.text_extents(line)
-            tx = sx + (sw - extents.width) / 2
-            ty = base_y + i * line_height
-            cr.move_to(tx, ty)
-            cr.show_text(line)
-
-        # Resolution (centered, below name)
-        cr.set_source_rgb(*COLOR_TEXT_DIM)
-        cr.set_font_size(font_size_small)
-        extents = cr.text_extents(res_text)
-        tx = sx + (sw - extents.width) / 2
-        ty = base_y + len(name_lines) * line_height + gap
-        if ty + padding < sy + sh:
-            cr.move_to(tx, ty)
-            cr.show_text(res_text)
-
-        cr.restore()
-
-    @staticmethod
-    def _wrap_text(cr, text: str, max_width: float, max_lines: int = 4) -> list[str]:
-        """Word-wrap *text* into lines that fit within *max_width* pixels."""
-        words = text.split()
-        if not words:
-            return [text]
-
-        lines: list[str] = []
-        current = words[0]
-
-        for word in words[1:]:
-            test = current + " " + word
-            if cr.text_extents(test).width <= max_width:
-                current = test
-            else:
-                lines.append(current)
-                current = word
-                if len(lines) >= max_lines:
-                    current = ""
-                    break
-
-        if current:
-            lines.append(current)
-
-        return lines or [text]
-
-
-def _rounded_rect(cr, x: float, y: float, w: float, h: float, r: float) -> None:
-    """Draw a rounded rectangle path."""
-    cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
-    cr.close_path()
+        # La scheda selezionata va per ultima, così il suo anello resta sopra
+        order = [i for i in range(len(self._monitors)) if i != self._selected]
+        if 0 <= self._selected < len(self._monitors):
+            order.append(self._selected)
+        for i in order:
+            m = self._monitors[i]
+            sx, sy = self._logical_to_screen(m.x, m.y)
+            draw_card(
+                cr, lambda: self.create_pango_layout(""), pal, m,
+                sx, sy, m.logical_width * self._zoom, m.logical_height * self._zoom,
+                selected=i == self._selected,
+                clamshell=i in self._clamshell_indices,
+                use_port_names=not self._use_description,
+            )

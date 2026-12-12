@@ -1,0 +1,32 @@
+"""Testi mostrati dalla GUI (senza dipendenze GTK, quindi testabili)."""
+
+from __future__ import annotations
+
+from .models import MonitorConfig
+
+SEP = " · "  # separatore "·"
+TIMES = " × "  # "×" con gli spazi
+
+
+def monitor_title(m: MonitorConfig, use_port_names: bool = False) -> str:
+    """Nome mostrato per un monitor: modello, o porta con ``use_port_names``."""
+    if use_port_names:
+        return m.name or m.model or m.description or "?"
+    return m.model or m.description or m.name or "?"
+
+
+def format_size(m: MonitorConfig) -> str:
+    """Risoluzione fisica a monitor ruotato, es. ``1080 × 1920``."""
+    w, h = m.physical_size_rotated
+    return f"{w}{TIMES}{h}"
+
+
+def format_hz(rate: float) -> str:
+    """Frequenza senza zeri superflui: ``60 Hz``, ``59.95 Hz``."""
+    text = f"{rate:.2f}".rstrip("0").rstrip(".")
+    return f"{text} Hz"
+
+
+def format_scale(scale: float) -> str:
+    """Scala per il chip del canvas, es. ``× 1.25``."""
+    return f"× {scale:g}"
