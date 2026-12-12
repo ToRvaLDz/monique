@@ -28,6 +28,48 @@ _APP_CSS = """
     min-width: 56px;
     font-size: 13px;
 }
+.profile-title {
+    font-weight: 700;
+    font-size: 14px;
+}
+.unsaved-dot {
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 4px;
+    background: @warning_color;
+}
+.profile-popover > contents {
+    padding: 6px;
+    border-radius: 12px;
+}
+.profile-heading {
+    font-size: 12px;
+    font-weight: 700;
+    opacity: 0.55;
+    padding: 6px 10px 4px 10px;
+}
+.profile-row {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
+}
+.profile-row-checked {
+    background: alpha(currentColor, 0.08);
+}
+.profile-accel {
+    font-size: 12px;
+    opacity: 0.5;
+}
+.profile-delete {
+    color: @destructive_color;
+}
+.profile-separator {
+    margin: 6px 4px;
+}
+.apply-button {
+    font-weight: 700;
+    padding: 0 16px;
+}
 .canvas-toolbar-separator {
     min-width: 1px;
     min-height: 20px;

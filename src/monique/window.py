@@ -5,11 +5,12 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Gdk, Adw, GLib, Gio, Pango
+from gi.repository import Gtk, Gdk, Adw, GLib, Gio, GObject, Pango
 
 from .canvas import MonitorCanvas
 from .canvas_toolbar import CanvasToolbar
 from .osd import MonitorOSD
+from .profile_menu import ProfileMenu, ProfileSelection
 from .style import install_css
 from .layout import follow_resize
 from .properties_panel import PropertiesPanel
@@ -25,6 +26,7 @@ from .sway import SwayIPC
 from .umbriel import UmbrielIPC
 from .detect import NO_COMPOSITOR_MESSAGE, detect_backend
 from .umbriel_config import restore_config_settings
+from .ui_text import header_subtitle
 from .utils import (
     HYPR_FORMAT_BOTH,
     HYPR_FORMAT_LEGACY,
@@ -52,6 +54,15 @@ import time
 from typing import Callable
 
 log = logging.getLogger(__name__)
+
+
+def _sidebar_icon_name() -> str:
+    """Icona del toggle della sidebar a destra, con ripiego sulla generica."""
+    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+    for name in ("sidebar-show-right-symbolic", "sidebar-show-symbolic"):
+        if theme.has_icon(name):
+            return name
+    return "view-sidebar-end-symbolic"
 
 
 # Voci del selettore formato config Hyprland, nell'ordine mostrato in preferenze
@@ -100,6 +111,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._confirm_created_paths: list[Path] = []
         self._previous_pin: tuple[str, list[str]] | None = None  # per il revert
         self._inhibit_profile_switch: bool = False
+        self._synthetic_index: int | None = None  # voce "X*" nel modello profili
         self._osds: list[MonitorOSD] = []
         self._dirty: bool = False
         self._current_modified_profile: Profile | None = None
@@ -121,56 +133,51 @@ class MainWindow(Adw.ApplicationWindow):
     # ── UI Construction ──────────────────────────────────────────────
 
     def _build_ui(self) -> None:
-        # Main vertical box
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.set_content(main_box)
-
         # Header bar
         header = Adw.HeaderBar()
-        main_box.append(header)
 
-        # Profile dropdown
-        self._profile_dropdown = Gtk.DropDown()
-        self._profile_dropdown.set_tooltip_text("Select profile")
+        # Profile selection: stesso modello del vecchio dropdown, menu custom
+        self._profile_dropdown = ProfileSelection()
         self._refresh_profile_list()
         self._profile_dropdown.connect("notify::selected", self._on_profile_selected)
-        header.pack_start(self._profile_dropdown)
+        self._profile_menu = ProfileMenu(
+            self._profile_dropdown,
+            get_synthetic_index=lambda: self._synthetic_index,
+            on_save=lambda: self._save_then_switch_saved_profile(None),
+            on_save_as=lambda: self._save_then_switch_saved_profile(None, prefer_new=True),
+            on_delete=lambda: self._on_delete_profile_clicked(None),
+        )
+        header.pack_start(self._profile_menu)
 
-        # Save button
-        btn_save = Gtk.Button(icon_name="document-save-symbolic", tooltip_text="Save profile")
-        btn_save.connect("clicked", self._save_then_switch_saved_profile)
-        header.pack_start(btn_save)
+        # Title with the compositor and monitor counts as subtitle
+        self._window_title = Adw.WindowTitle(title="Monique", subtitle="")
+        header.set_title_widget(self._window_title)
 
-        # Delete profile button
-        btn_del = Gtk.Button(icon_name="edit-delete-symbolic", tooltip_text="Delete profile")
-        btn_del.connect("clicked", self._on_delete_profile_clicked)
-        header.pack_start(btn_del)
+        # Right side, from the edge: sidebar toggle, main menu, Apply
+        self._split = Adw.OverlaySplitView()
+        self._btn_sidebar = Gtk.ToggleButton(tooltip_text="Toggle properties sidebar")
+        self._btn_sidebar.set_icon_name(_sidebar_icon_name())
+        self._btn_sidebar.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Toggle properties sidebar"],
+        )
+        self._split.bind_property(
+            "show-sidebar", self._btn_sidebar, "active",
+            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE,
+        )
+        header.pack_end(self._btn_sidebar)
+        self._build_menu(header)
 
-        # Spacer / title
-        header.set_title_widget(Adw.WindowTitle(title="Monique", subtitle="Monitor Configuration"))
-
-        # Apply button
         self._btn_apply = Gtk.Button(label="Apply", tooltip_text="Apply configuration")
         self._btn_apply.add_css_class("suggested-action")
+        self._btn_apply.add_css_class("apply-button")
         self._btn_apply.connect("clicked", self._on_apply_clicked)
         header.pack_end(self._btn_apply)
 
-        # Workspace button (not applicable for Niri and Umbriel: per-monitor workspaces)
-        if not isinstance(self._ipc, NO_WORKSPACE_RULES):
-            btn_ws = Gtk.Button(icon_name="view-grid-symbolic", tooltip_text="Workspace rules")
-            btn_ws.connect("clicked", self._on_workspaces_clicked)
-            header.pack_end(btn_ws)
-
-        # Hamburger menu
-        self._build_menu(header)
-
         # Split view: canvas + properties
-        self._split = Adw.OverlaySplitView()
         self._split.set_collapsed(False)
         self._split.set_sidebar_position(Gtk.PackType.END)
         self._split.set_max_sidebar_width(380)
         self._split.set_min_sidebar_width(300)
-        main_box.append(self._split)
 
         # Canvas
         self._canvas = MonitorCanvas()
@@ -237,23 +244,13 @@ class MainWindow(Adw.ApplicationWindow):
         sidebar.append(scroll)
         self._split.set_sidebar(sidebar)
 
-        # Status bar
-        self._status = Gtk.Label(label="Ready", xalign=0)
-        self._status.set_margin_start(12)
-        self._status.set_margin_end(12)
-        self._status.set_margin_top(4)
-        self._status.set_margin_bottom(4)
-        self._status.add_css_class("dim-label")
-        main_box.append(self._status)
-
-        # Toast overlay (wraps the split view)
+        # Toast overlay + header in una ToolbarView
         self._toast_overlay = Adw.ToastOverlay()
-        main_box.remove(self._split)
         self._toast_overlay.set_child(self._split)
-        # Re-insert toast overlay where split was
-        main_box.remove(self._status)
-        main_box.append(self._toast_overlay)
-        main_box.append(self._status)
+        toolbar_view = Adw.ToolbarView()
+        toolbar_view.add_top_bar(header)
+        toolbar_view.set_content(self._toast_overlay)
+        self.set_content(toolbar_view)
 
     def _setup_actions(self) -> None:
         """Set up keyboard shortcuts."""
@@ -274,6 +271,18 @@ class MainWindow(Adw.ApplicationWindow):
     def _build_menu(self, header: Adw.HeaderBar) -> None:
         """Build the hamburger menu with sections."""
         menu = Gio.Menu()
+
+        # ── Workspace rules (non per Niri e Umbriel: workspace per monitor) ──
+        if not isinstance(self._ipc, NO_WORKSPACE_RULES):
+            section_ws = Gio.Menu()
+            item_ws = Gio.MenuItem.new("Workspace Rules\u2026", "win.workspaces")
+            item_ws.set_icon(Gio.ThemedIcon.new("view-grid-symbolic"))
+            section_ws.append_item(item_ws)
+            menu.append_section(None, section_ws)
+
+            action_ws = Gio.SimpleAction(name="workspaces")
+            action_ws.connect("activate", lambda *_: self._on_workspaces_clicked(None))
+            self.add_action(action_ws)
 
         # ── Settings section ──
         section_settings = Gio.Menu()
@@ -313,6 +322,25 @@ class MainWindow(Adw.ApplicationWindow):
             tooltip_text="Menu",
         )
         header.pack_end(menu_btn)
+
+    def _compositor_name(self) -> str:
+        if isinstance(self._ipc, NiriIPC):
+            return "Niri"
+        if isinstance(self._ipc, UmbrielIPC):
+            return "Umbriel"
+        if isinstance(self._ipc, SwayIPC):
+            return "Sway"
+        return "Hyprland"
+
+    def _update_subtitle(self) -> None:
+        """Show the compositor and the monitor counts under the title."""
+        if not self._compositor_found:
+            self._window_title.set_subtitle("Not connected")
+            return
+        enabled = sum(1 for m in self._monitors if m.enabled)
+        self._window_title.set_subtitle(
+            header_subtitle(self._compositor_name(), len(self._monitors), enabled)
+        )
 
     def _build_monitor_dropdown_factories(self) -> None:
         """Show a compact label in the button and the full one in the popup."""
@@ -773,7 +801,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _load_current_state(self, *, select_profile: bool = False) -> None:
         """Query compositor for current monitor state."""
         if not self._compositor_found:
-            self._set_status(f"Error: {NO_COMPOSITOR_MESSAGE}")
+            self._update_subtitle()
             self._toast(NO_COMPOSITOR_MESSAGE)
             return
         try:
@@ -788,18 +816,12 @@ class MainWindow(Adw.ApplicationWindow):
                 self._canvas.selected_index = 0
                 self._update_properties_for_selected()
             self._refresh_monitor_dropdown()
-            n_enabled = sum(1 for m in self._monitors if m.enabled)
-            n_disabled = sum(1 for m in self._monitors if not m.enabled)
-            parts = [f"{n_enabled} active"]
-            if n_disabled:
-                parts.append(f"{n_disabled} disabled")
-            self._set_status(f"{len(self._monitors)} monitor(s) detected ({', '.join(parts)})")
             self._update_clamshell_indicators()
             self._current_profile_name = ""
             if select_profile:
                 self._select_matching_profile()
         except (OSError, RuntimeError) as e:
-            self._set_status(f"Error: {e}")
+            self._window_title.set_subtitle("Not connected")
             self._toast(f"Cannot connect to compositor: {e}")
 
     def _restore_icc_profiles(self, monitors: list[MonitorConfig]) -> None:
@@ -924,6 +946,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._monitor_dropdown.set_sensitive(bool(self._monitors))
         self._sync_monitor_dropdown(self._canvas.selected_index)
+        self._update_subtitle()
 
     def _sync_monitor_dropdown(self, index: int) -> None:
         """Reflect a canvas selection in the monitor dropdown."""
@@ -962,7 +985,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._update_properties_for_selected()
         self._refresh_monitor_dropdown()
         self._update_clamshell_indicators()
-        self._set_status(f"Loaded profile: {profile.name}")
+        self._toast(f"Loaded profile: {profile.name}")
 
     def _select_matching_profile(self) -> None:
         """If the current monitor layout matches a saved profile, select it."""
@@ -1001,11 +1024,13 @@ class MainWindow(Adw.ApplicationWindow):
     def _refresh_profile_list(self) -> None:
         names = self._profile_mgr.list_profiles()
         options = ["(Current)"] + names
+        self._synthetic_index = None
         if self._dirty:
             insertion_index = 1 # insert after "(Current) by default"
             if self._current_profile_name in names:
                 insertion_index = options.index(self._current_profile_name) + 1
             options.insert(insertion_index, self._current_modified_profile.name)
+            self._synthetic_index = insertion_index
         self._profile_dropdown.set_model(Gtk.StringList.new(options))
         self._profile_dropdown.set_selected(0)
 
@@ -1050,7 +1075,7 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             switch_to_selected()
 
-    def _on_save_clicked(self, btn, success_cb: Callable[[Profile], None] | None = None, cancel_cb: Callable | None = None) -> None:
+    def _on_save_clicked(self, btn, success_cb: Callable[[Profile], None] | None = None, cancel_cb: Callable | None = None, prefer_new: bool = False) -> None:
         dialog = Adw.AlertDialog()
         dialog.set_heading("Save Profile")
         dialog.add_response("cancel", "Cancel")
@@ -1104,7 +1129,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         # Auto-select: if editing a loaded profile, pre-select it; else select "New"
         preselected = False
-        if self._current_profile_name and existing:
+        if self._current_profile_name and existing and not prefer_new:
             for radio in self._save_radios:
                 if radio.get_label() == self._current_profile_name:
                     radio.set_active(True)
@@ -1169,7 +1194,7 @@ class MainWindow(Adw.ApplicationWindow):
             success_cb(profile)
 
 
-    def _save_then_switch_saved_profile(self, btn) -> None:
+    def _save_then_switch_saved_profile(self, btn, prefer_new: bool = False) -> None:
         def after_save(profile: Profile) -> None:
             name = profile.name
             self._current_profile_name = name
@@ -1178,7 +1203,7 @@ class MainWindow(Adw.ApplicationWindow):
             # Select the saved profile in the dropdown
             self._select_profile_by_name(name)
             self._inhibit_profile_switch = False
-        self._on_save_clicked(btn, success_cb=after_save)
+        self._on_save_clicked(btn, success_cb=after_save, prefer_new=prefer_new)
 
 
     def _on_delete_profile_clicked(self, btn) -> None:
@@ -1365,7 +1390,6 @@ class MainWindow(Adw.ApplicationWindow):
                 profile, update_sddm=update_sddm, update_greetd=update_greetd,
                 use_description=use_desc, hypr_config_format=hypr_fmt,
             )
-            self._set_status("Configuration applied")
             self._pin_applied_profile(connected)
         except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
             self._toast(f"Apply failed: {e}")
@@ -1635,9 +1659,6 @@ class MainWindow(Adw.ApplicationWindow):
         )
 
     # ── Helpers ──────────────────────────────────────────────────────
-
-    def _set_status(self, text: str) -> None:
-        self._status.set_text(text)
 
     def _toast(self, message: str) -> None:
         toast = Adw.Toast(title=message, timeout=3)

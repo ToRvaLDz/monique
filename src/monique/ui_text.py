@@ -30,3 +30,9 @@ def format_hz(rate: float) -> str:
 def format_scale(scale: float) -> str:
     """Scala per il chip del canvas, es. ``× 1.25``."""
     return f"× {scale:g}"
+
+
+def header_subtitle(compositor: str, total: int, enabled: int) -> str:
+    """Sottotitolo dell'header, es. ``Hyprland · 4 monitors, 3 active``."""
+    noun = "monitor" if total == 1 else "monitors"
+    return f"{compositor}{SEP}{total} {noun}, {enabled} active"
