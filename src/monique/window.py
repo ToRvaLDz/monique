@@ -8,6 +8,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Gdk, Adw, GLib, Gio, Pango
 
 from .canvas import MonitorCanvas
+from .canvas_toolbar import CanvasToolbar
 from .osd import MonitorOSD
 from .style import install_css
 from .layout import follow_resize
@@ -99,7 +100,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._confirm_created_paths: list[Path] = []
         self._previous_pin: tuple[str, list[str]] | None = None  # per il revert
         self._inhibit_profile_switch: bool = False
-        self._osd: MonitorOSD | None = None
+        self._osds: list[MonitorOSD] = []
         self._dirty: bool = False
         self._current_modified_profile: Profile | None = None
         self._lid_closed: bool = False
@@ -160,11 +161,6 @@ class MainWindow(Adw.ApplicationWindow):
             btn_ws.connect("clicked", self._on_workspaces_clicked)
             header.pack_end(btn_ws)
 
-        # Detect monitors button
-        btn_detect = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Detect monitors")
-        btn_detect.connect("clicked", self._on_detect_clicked)
-        header.pack_end(btn_detect)
-
         # Hamburger menu
         self._build_menu(header)
 
@@ -182,7 +178,16 @@ class MainWindow(Adw.ApplicationWindow):
         self._canvas.connect("monitor-selected", self._on_monitor_selected)
         self._canvas.connect("monitor-moved", self._on_monitor_moved)
         self._canvas.connect("monitor-double-clicked", self._on_monitor_double_clicked)
-        self._split.set_content(self._canvas)
+
+        # Barra fluttuante (zoom, adatta, identifica, rileva) sopra il canvas
+        overlay = Gtk.Overlay()
+        overlay.set_child(self._canvas)
+        overlay.add_overlay(CanvasToolbar(
+            self._canvas,
+            on_identify=self._on_identify_clicked,
+            on_detect=lambda: self._on_detect_clicked(None),
+        ))
+        self._split.set_content(overlay)
 
         # Properties panel in a scrolled window
         scroll = Gtk.ScrolledWindow()
@@ -1506,13 +1511,15 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ── OSD ───────────────────────────────────────────────────────────
 
+    def _dismiss_osds(self) -> None:
+        """Close the OSD overlays still on screen."""
+        for osd in self._osds:
+            osd.dismiss()
+        self._osds = []
+
     def _show_osd(self, index: int) -> None:
         """Show an OSD overlay on the physical monitor corresponding to index."""
-        # Dismiss previous
-        if self._osd is not None:
-            self._osd.dismiss()
-            self._osd = None
-
+        self._dismiss_osds()
         if index < 0 or index >= len(self._monitors):
             return
 
@@ -1521,11 +1528,32 @@ class MainWindow(Adw.ApplicationWindow):
         if gdk_mon is None:
             return
 
-        self._osd = MonitorOSD(self.get_application(), gdk_mon, mon.name)
-        self._osd.show_timed()
+        osd = MonitorOSD(self.get_application(), gdk_mon, mon.name)
+        self._osds = [osd]
+        osd.show_timed()
 
         # Re-focus the main window so the OSD doesn't steal it
         GLib.idle_add(self.present)
+
+    def _on_identify_clicked(self) -> None:
+        """Show an OSD on every enabled monitor; a toast lists the ones not found."""
+        self._dismiss_osds()
+        missing: list[str] = []
+        for mon in self._monitors:
+            if not mon.enabled:
+                continue  # senza output non c'è nulla da identificare
+            gdk_mon = self._find_gdk_monitor(mon.name)
+            if gdk_mon is None:
+                missing.append(mon.name)
+                continue
+            osd = MonitorOSD(self.get_application(), gdk_mon, mon.name)
+            self._osds.append(osd)
+            osd.show_timed()
+        if self._osds:
+            # Re-focus the main window so the OSD doesn't steal it
+            GLib.idle_add(self.present)
+        if missing:
+            self._toast("Could not identify: " + ", ".join(missing))
 
     def _find_gdk_monitor(self, connector: str) -> Gdk.Monitor | None:
         """Find the Gdk.Monitor matching a connector name like 'DP-1'."""

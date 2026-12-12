@@ -7,6 +7,33 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Gdk
 
 _APP_CSS = """
+.canvas-toolbar {
+    background: rgba(0, 0, 0, 0.72);
+    color: #ffffff;
+    border-radius: 12px;
+    padding: 5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.canvas-toolbar-button {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 6px;
+    color: #ffffff;
+}
+.canvas-toolbar-button:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+.canvas-toolbar-zoom {
+    min-width: 56px;
+    font-size: 13px;
+}
+.canvas-toolbar-separator {
+    min-width: 1px;
+    min-height: 20px;
+    margin: 0 4px;
+    background: rgba(255, 255, 255, 0.2);
+}
 """
 
 _installed_displays: set[int] = set()
