@@ -76,7 +76,7 @@
 - **kanshi config**: optionally write every saved profile to a `.kanshi` file you can reuse with [kanshi](https://gitlab.freedesktop.org/emersion/kanshi) (see [kanshi export](#kanshi-export))
 - **Workspace rules** — configure workspace-to-monitor assignments (Hyprland/Sway)
 - **HDR & color management** — color management presets, 10-bit output, ICC profiles, SDR brightness/saturation and per-monitor EDID luminance overrides (Hyprland `monitorv2`)
-- **Live preview** — OSD overlay to identify monitors (double-click)
+- **Live preview** — OSD overlay to identify monitors (double-click a monitor or use the Identify button in the canvas toolbar)
 - **Workspace migration** — automatically moves workspaces to the primary monitor when their monitor is disabled or unplugged (reverted if you click "Revert")
 - **Clamshell mode** — disable the internal laptop display when external monitors are connected (manual toggle in the toolbar or automatic via daemon preferences); the daemon also monitors the lid state via UPower D-Bus
 - **Confirm-or-revert** — 10-second countdown after applying, auto-reverts if display is unusable
@@ -266,7 +266,7 @@ so these controls stay disabled there. On Umbriel, only `hdr` and `hdredid` (wri
 `hdr = "on"`) and the 8/10 bit depth (`bit_depth`) are applied; the other presets, ICC profiles
 and brightness/saturation have no Umbriel equivalent.
 
-Select a monitor and scroll the properties sidebar. **Advanced** group:
+Select a monitor and open the **Advanced** tab of the properties sidebar (tabs: Display, Advanced, HDR):
 
 | Control | Hyprland key | Values |
 |---|---|---|
@@ -416,9 +416,12 @@ Limits:
 src/monique/
 ├── app.py               # Application entry point
 ├── window.py            # Main GTK4/Adwaita window
-├── canvas.py            # Monitor layout canvas
-├── properties_panel.py  # Monitor properties sidebar
-├── workspace_panel.py   # Workspace rules dialog
+├── canvas.py            # Monitor layout canvas (drawing in canvas_draw.py, colors in canvas_palette.py)
+├── canvas_toolbar.py    # Floating zoom / identify / detect toolbar
+├── profile_menu.py      # Profile popover (logic in profile_state.py)
+├── monitor_picker.py    # Monitor picker in the sidebar header
+├── properties_panel.py  # Monitor properties sidebar (Display / Advanced / HDR tabs)
+├── workspace_panel.py   # Workspace rules dialog, grouped by monitor (logic in workspace_groups.py)
 ├── models.py            # MonitorConfig, Profile, WorkspaceRule
 ├── hyprland.py          # Hyprland IPC client
 ├── sway.py              # Sway IPC client (binary i3-ipc)
@@ -430,6 +433,8 @@ src/monique/
 ├── profile_manager.py   # Profile save/load/match
 └── utils.py             # Paths, file I/O, helpers
 ```
+
+To look at the GUI without touching the compositor or `~/.config`, run `python scripts/preview.py <hyprland|sway|niri|umbriel>` from a checkout: it opens the window on fake backends with seeded profiles (`--v1`, `--no-icc`, `--custom-mode` cover the other states).
 
 ## Contributors
 
