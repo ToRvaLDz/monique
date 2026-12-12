@@ -5,7 +5,9 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, GLib, Adw
+from gi.repository import Gtk, GLib, GObject, Adw
+
+from .ui_text import UNSET, format_unset
 
 
 def fix_spin_icons(widget: Gtk.Widget) -> None:
@@ -91,3 +93,63 @@ class LinkedTabs(Gtk.Box):
             btn.add_css_class("linked-tab-dimmed")
         else:
             btn.remove_css_class("linked-tab-dimmed")
+
+
+class UnsetStepRow(Adw.ActionRow):
+    """Riga con valore e pulsanti −/+, dove -1 si mostra come ``Unset``.
+
+    Un SpinRow non può farlo: PyGObject non riesce a scrivere il testo
+    "Unset" nel campo del segnale ``output`` né a restituire il valore dal
+    segnale ``input``.  Come nel design, il valore si cambia coi pulsanti.
+    """
+
+    __gtype_name__ = "UnsetStepRow"
+
+    __gsignals__ = {
+        "value-changed": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
+    }
+
+    def __init__(self, title: str, hi: int) -> None:
+        super().__init__(title=title)
+        self._hi = hi
+        self._value = UNSET
+
+        self._label = Gtk.Label(label=format_unset(UNSET))
+        self._label.add_css_class("numeric")
+        self._label.add_css_class("step-value")
+        self._label.set_valign(Gtk.Align.CENTER)
+        self.add_suffix(self._label)
+
+        self._minus = Gtk.Button(label="\u2212")
+        self._minus.add_css_class("circular")
+        self._minus.set_valign(Gtk.Align.CENTER)
+        self._minus.set_tooltip_text(f"Decrease {title}")
+        self._minus.update_property([Gtk.AccessibleProperty.LABEL], [f"Decrease {title}"])
+        self._minus.connect("clicked", lambda *_: self.set_value(self._value - 1, True))
+        self.add_suffix(self._minus)
+
+        self._plus = Gtk.Button(label="+")
+        self._plus.add_css_class("circular")
+        self._plus.set_valign(Gtk.Align.CENTER)
+        self._plus.set_tooltip_text(f"Increase {title}")
+        self._plus.update_property([Gtk.AccessibleProperty.LABEL], [f"Increase {title}"])
+        self._plus.connect("clicked", lambda *_: self.set_value(self._value + 1, True))
+        self.add_suffix(self._plus)
+        self._sync()
+
+    def get_value(self) -> int:
+        return self._value
+
+    def set_value(self, value: int, notify: bool = False) -> None:
+        value = max(UNSET, min(self._hi, int(value)))
+        if value == self._value:
+            return
+        self._value = value
+        self._sync()
+        if notify:
+            self.emit("value-changed", value)
+
+    def _sync(self) -> None:
+        self._label.set_label(format_unset(self._value))
+        self._minus.set_sensitive(self._value > UNSET)
+        self._plus.set_sensitive(self._value < self._hi)

@@ -1,19 +1,31 @@
-"""Workspace assignment dialog."""
+"""Dialog delle workspace rules, raggruppate per monitor."""
 
 from __future__ import annotations
 
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Gdk, Adw, GObject
+from gi.repository import Gtk, Gdk, Adw, GLib, GObject
 
 from .models import WorkspaceRule
 from .quick_setup import show_quick_setup
-from .widgets import fix_spin_icons
+from .ui_text import TRISTATE_LABELS, tristate_from_index, tristate_to_index
+from .widgets import UnsetStepRow
+from .workspace_groups import group_rules, move_within_group, set_monitor
 
 
-class WorkspacePanel(Adw.Window):
-    """Window for managing workspace-to-monitor assignments."""
+def _badge_text(workspace: str) -> str:
+    """Testo del badge: il numero, o l'iniziale per i workspace con nome."""
+    if not workspace:
+        return "?"
+    if workspace.isdigit():
+        return workspace
+    name = workspace.split(":", 1)[-1] or workspace
+    return name[0].upper()
+
+
+class WorkspacePanel(Adw.Dialog):
+    """Dialog for managing workspace-to-monitor assignments, grouped by monitor."""
 
     __gtype_name__ = "WorkspacePanel"
 
@@ -26,59 +38,43 @@ class WorkspacePanel(Adw.Window):
         monitor_names: list[str] | None = None,
         monitor_descriptions: list[str] | None = None,
         monitor_enabled: list[bool] | None = None,
-        application: Gtk.Application | None = None,
+        monitor_models: list[str] | None = None,
     ) -> None:
-        super().__init__(application=application)
+        super().__init__()
         self._rules: list[WorkspaceRule] = []
         self._monitor_names = monitor_names or []
         self._monitor_descriptions = monitor_descriptions or []
+        self._monitor_models = monitor_models or []
         self._drag_index: int = -1
         self._monitor_enabled = monitor_enabled or [True] * len(self._monitor_names)
         self._building = False
+        self._rows: dict[int, Adw.ExpanderRow] = {}
+        self._badges: dict[int, Gtk.Label] = {}
 
         self.set_title("Workspace Rules")
-        self.set_modal(True)
-        # Size to ~45% width, ~70% height of the largest monitor,
-        # but never smaller than 660x800 (unless the screen is smaller)
-        w, h = 660, 800
-        display = Gdk.Display.get_default()
-        if display:
-            mons = display.get_monitors()
-            max_w, max_h = 0, 0
-            for i in range(mons.get_n_items()):
-                geom = mons.get_item(i).get_geometry()
-                max_w = max(max_w, geom.width)
-                max_h = max(max_h, geom.height)
-            if max_w > 0:
-                w = min(max_w, max(w, int(max_w * 0.45)))
-                h = min(max_h, max(h, int(max_h * 0.7)))
-        self.set_default_size(w, h)
+        self.set_content_width(660)
+        self.set_content_height(720)
 
         self._build_ui()
 
     # -- UI building ----------------------------------------------------------
 
     def _build_ui(self) -> None:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        toolbar = Adw.ToolbarView()
 
-        # Header bar
         header = Adw.HeaderBar()
-        header.set_show_end_title_buttons(True)
-        header.set_show_start_title_buttons(False)
-
-        btn_add = Gtk.Button()
-        btn_add.set_child(Gtk.Image.new_from_icon_name("list-add-symbolic"))
-        btn_add.set_tooltip_text("Add rule")
-        btn_add.connect("clicked", self._on_add_clicked)
-        header.pack_start(btn_add)
-
-        btn_quick = Gtk.Button()
-        btn_quick.set_child(Gtk.Image.new_from_icon_name("document-new-symbolic"))
-        btn_quick.set_tooltip_text("Quick Setup")
+        btn_quick = Gtk.Button(label="Quick Setup…")
+        btn_quick.add_css_class("ws-quick")
+        btn_quick.set_tooltip_text("Distribute workspaces over the monitors")
         btn_quick.connect("clicked", self._on_quick_setup_clicked)
         header.pack_start(btn_quick)
 
-        box.append(header)
+        btn_add = Gtk.Button(icon_name="list-add-symbolic")
+        btn_add.set_tooltip_text("Add workspace")
+        btn_add.update_property([Gtk.AccessibleProperty.LABEL], ["Add workspace"])
+        btn_add.connect("clicked", self._on_add_clicked)
+        header.pack_end(btn_add)
+        toolbar.add_top_bar(header)
 
         # Stack to switch between empty state and rules list
         self._stack = Gtk.Stack()
@@ -100,21 +96,16 @@ class WorkspacePanel(Adw.Window):
         self._status_page.set_child(btn_setup)
         self._stack.add_named(self._status_page, "empty")
 
-        # Scrolled content with rules list
+        # Gruppi di regole, uno per monitor
         scroll = Gtk.ScrolledWindow(vexpand=True)
-        self._list_box = Gtk.ListBox()
-        self._list_box.set_selection_mode(Gtk.SelectionMode.NONE)
-        self._list_box.add_css_class("boxed-list")
-        self._list_box.set_margin_start(12)
-        self._list_box.set_margin_end(12)
-        self._list_box.set_margin_top(12)
-        self._list_box.set_margin_bottom(12)
-        scroll.set_child(self._list_box)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._groups_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._groups_box.add_css_class("ws-groups")
+        scroll.set_child(self._groups_box)
         self._stack.add_named(scroll, "rules")
 
-        box.append(self._stack)
-        self.set_content(box)
-
+        toolbar.set_content(self._stack)
+        self.set_child(toolbar)
         self._update_stack_visible()
 
     def _update_stack_visible(self) -> None:
@@ -134,25 +125,75 @@ class WorkspacePanel(Adw.Window):
         """Return current rules."""
         return list(self._rules)
 
-    def _rebuild_list(self) -> None:
-        self._building = True
-        while True:
-            row = self._list_box.get_row_at_index(0)
-            if row is None:
-                break
-            self._list_box.remove(row)
+    def _expanded_now(self) -> set[int]:
+        """Indici delle regole con la riga espansa."""
+        return {i for i, row in self._rows.items() if row.get_expanded()}
 
-        for i, rule in enumerate(self._rules):
-            row = self._create_rule_row(i, rule)
-            self._list_box.append(row)
+    def _rebuild_list(self, expanded: set[int] | None = None) -> None:
+        expanded = expanded or set()
+        self._building = True
+        child = self._groups_box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self._groups_box.remove(child)
+            child = nxt
+        self._rows = {}
+        self._badges = {}
+
+        for group in group_rules(self._rules, self._monitor_names):
+            self._groups_box.append(self._group_header(group.key, len(group.rule_indices)))
+            listbox = Gtk.ListBox()
+            listbox.set_selection_mode(Gtk.SelectionMode.NONE)
+            listbox.add_css_class("boxed-list")
+            for index in group.rule_indices:
+                row = self._create_rule_row(index, self._rules[index])
+                row.set_expanded(index in expanded)
+                self._rows[index] = row
+                listbox.append(row)
+            self._groups_box.append(listbox)
 
         self._building = False
         self._update_stack_visible()
 
-    # -- Monitor dropdown helpers ---------------------------------------------
+    # -- Group header ---------------------------------------------------------
 
-    def _monitor_full_options(self) -> list[str]:
-        """Full description strings for popup list."""
+    def _group_title(self, key: str) -> tuple[str, str]:
+        """Return (bold title, dim suffix) for a group key."""
+        if not key:
+            return "No monitor", ""
+        if key in self._monitor_names:
+            i = self._monitor_names.index(key)
+            model = self._monitor_models[i] if i < len(self._monitor_models) else ""
+            desc = self._monitor_descriptions[i] if i < len(self._monitor_descriptions) else ""
+            title = model or desc
+            if title and title != key:
+                return title, f" · {key}"
+            return key, ""
+        return f"{key} (not connected)", ""
+
+    def _group_header(self, key: str, count: int) -> Gtk.Box:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        box.add_css_class("ws-group-header")
+        title, port = self._group_title(key)
+        name = Gtk.Label(label=title, xalign=0)
+        name.add_css_class("ws-group-title")
+        box.append(name)
+        if port:
+            dim = Gtk.Label(label=port, xalign=0)
+            dim.add_css_class("ws-group-port")
+            box.append(dim)
+        spacer = Gtk.Box(hexpand=True)
+        box.append(spacer)
+        noun = "workspace" if count == 1 else "workspaces"
+        total = Gtk.Label(label=f"{count} {noun}")
+        total.add_css_class("ws-group-count")
+        box.append(total)
+        return box
+
+    # -- Monitor options ------------------------------------------------------
+
+    def _monitor_full_options(self, rule: WorkspaceRule | None = None) -> list[str]:
+        """Descrizioni complete; in coda il monitor non collegato della regola."""
         options = ["None"]
         for i, name in enumerate(self._monitor_names):
             desc = (
@@ -162,194 +203,108 @@ class WorkspacePanel(Adw.Window):
                 else ""
             )
             options.append(f"{desc} ({name})" if desc else name)
+        if rule is not None and rule.monitor and rule.monitor not in self._monitor_names:
+            options.append(f"{rule.monitor} (not connected)")
         return options
-
-    def _monitor_compact_options(self) -> list[str]:
-        """Compact strings for button display."""
-        options = ["None"]
-        for i, name in enumerate(self._monitor_names):
-            desc = (
-                self._monitor_descriptions[i]
-                if i < len(self._monitor_descriptions)
-                   and self._monitor_descriptions[i]
-                else ""
-            )
-            if desc:
-                short = desc[:10].rstrip()
-                ellipsis = "\u2026" if len(desc) > 10 else ""
-                options.append(f"{short}{ellipsis} ({name})")
-            else:
-                options.append(name)
-        return options
-
-    def _make_monitor_combo(self) -> Gtk.DropDown:
-        """Build a DropDown with compact button and full-description popup."""
-        full = self._monitor_full_options()
-        compact = self._monitor_compact_options()
-        model = Gtk.StringList.new(full)
-
-        # Factory for the button area (compact)
-        btn_factory = Gtk.SignalListItemFactory()
-
-        def setup_btn(factory, list_item):
-            lbl = Gtk.Label(xalign=0, ellipsize=2)  # END
-            list_item.set_child(lbl)
-
-        def bind_btn(factory, list_item):
-            lbl = list_item.get_child()
-            pos = list_item.get_position()
-            lbl.set_label(compact[pos] if pos < len(compact) else "")
-
-        btn_factory.connect("setup", setup_btn)
-        btn_factory.connect("bind", bind_btn)
-
-        # Factory for the popup list (full description)
-        list_factory = Gtk.SignalListItemFactory()
-
-        def setup_list(factory, list_item):
-            lbl = Gtk.Label(xalign=0)
-            list_item.set_child(lbl)
-
-        def bind_list(factory, list_item):
-            lbl = list_item.get_child()
-            lbl.set_label(list_item.get_item().get_string())
-
-        list_factory.connect("setup", setup_list)
-        list_factory.connect("bind", bind_list)
-
-        combo = Gtk.DropDown(model=model)
-        combo.set_factory(btn_factory)
-        combo.set_list_factory(list_factory)
-        return combo
 
     # -- Rule row -------------------------------------------------------------
 
     def _create_rule_row(self, index: int, rule: WorkspaceRule) -> Adw.ExpanderRow:
         expander = Adw.ExpanderRow()
+        expander.set_title(self._ws_title(rule.workspace))
 
-        # Row counter (fixed, 1-based)
-        counter_label = Gtk.Label(
-            label=str(index + 1),
-            width_chars=3,
-            xalign=0.5,
-            valign=Gtk.Align.CENTER,
-        )
-        counter_label.add_css_class("dim-label")
-        expander.add_prefix(counter_label)
+        # Badge con l'id del workspace
+        badge = Gtk.Label(label=_badge_text(rule.workspace))
+        badge.add_css_class("ws-badge")
+        badge.set_valign(Gtk.Align.CENTER)
+        expander.add_prefix(badge)
+        self._badges[index] = badge
 
-        # Suffixes are rendered right-to-left: first added = rightmost.
-        # Visual order: [dropdown] [star] [pin] [delete]
-
-        # Delete button (rightmost)
-        btn_del = Gtk.Button()
-        btn_del.set_child(Gtk.Image.new_from_icon_name("edit-delete-symbolic"))
-        btn_del.set_valign(Gtk.Align.CENTER)
-        btn_del.add_css_class("destructive-action")
-        btn_del.add_css_class("flat")
-        btn_del.connect("clicked", self._on_delete_clicked, index)
-        expander.add_suffix(btn_del)
-
-        # Persistent toggle (pin)
+        # Pin (persistent) e stella (default): il primo suffisso sta più a destra
         btn_persistent = Gtk.ToggleButton()
-        btn_persistent.set_child(Gtk.Image.new_from_icon_name("view-pin-symbolic"))
+        btn_persistent.add_css_class("flat")
+        btn_persistent.add_css_class("ws-toggle")
+        btn_persistent.add_css_class("ws-pin")
+        btn_persistent.set_icon_name("view-pin-symbolic")
         btn_persistent.set_active(rule.persistent)
         btn_persistent.set_valign(Gtk.Align.CENTER)
-        btn_persistent.add_css_class("flat")
-        if rule.persistent:
-            btn_persistent.add_css_class("accent")
         btn_persistent.set_tooltip_text("Persistent workspace")
+        btn_persistent.update_property([Gtk.AccessibleProperty.LABEL], ["Persistent"])
         btn_persistent.connect("toggled", self._on_persistent_toggled, index)
         expander.add_suffix(btn_persistent)
 
-        # Default toggle (star)
         btn_default = Gtk.ToggleButton()
-        btn_default.set_child(Gtk.Image.new_from_icon_name("starred-symbolic"))
+        btn_default.add_css_class("flat")
+        btn_default.add_css_class("ws-toggle")
+        btn_default.add_css_class("ws-star")
+        btn_default.set_icon_name("starred-symbolic" if rule.default else "non-starred-symbolic")
         btn_default.set_active(rule.default)
         btn_default.set_valign(Gtk.Align.CENTER)
-        btn_default.add_css_class("flat")
-        if rule.default:
-            btn_default.add_css_class("warning")
         btn_default.set_tooltip_text("Default workspace for this monitor")
+        btn_default.update_property(
+            [Gtk.AccessibleProperty.LABEL], ["Default workspace for this monitor"],
+        )
         btn_default.connect("toggled", self._on_default_toggled, index)
         expander.add_suffix(btn_default)
 
-        # Monitor combo (leftmost suffix)
-        monitor_combo = self._make_monitor_combo()
-        if rule.monitor in self._monitor_names:
-            monitor_combo.set_selected(self._monitor_names.index(rule.monitor) + 1)
-        else:
-            monitor_combo.set_selected(0)
-        monitor_combo.set_valign(Gtk.Align.CENTER)
-        monitor_combo.set_size_request(240, -1)
-        monitor_combo.connect("notify::selected", self._on_monitor_changed, index)
-        expander.add_suffix(monitor_combo)
-
-        # Title: "Workspace N" if numeric, just the name if custom
-        expander.set_title(self._ws_title(rule.workspace))
-
         # -- Rows inside expander --
+        combo = Adw.ComboRow(title="Monitor")
+        combo.set_model(Gtk.StringList.new(self._monitor_full_options(rule)))
+        if rule.monitor in self._monitor_names:
+            combo.set_selected(self._monitor_names.index(rule.monitor) + 1)
+        elif rule.monitor:
+            combo.set_selected(len(self._monitor_names) + 1)
+        else:
+            combo.set_selected(0)
+        combo.connect("notify::selected", self._on_monitor_changed, index)
+        expander.add_row(combo)
 
-        # Workspace entry for editing
-        entry_ws = Adw.EntryRow(title="Workspace name / number")
+        entry_ws = Adw.EntryRow(title="Name")
         entry_ws.set_text(rule.workspace)
         entry_ws.connect("changed", self._on_ws_changed, index, expander)
         expander.add_row(entry_ws)
 
-        spin_rounding = Adw.SpinRow.new_with_range(-1, 1, 1)
-        spin_rounding.set_title("Rounding (-1=unset)")
-        spin_rounding.add_prefix(Gtk.Image.new_from_icon_name("draw-circle-symbolic"))
-        spin_rounding.set_value(rule.rounding)
-        spin_rounding.connect("notify::value", self._on_spin_changed, index, "rounding")
-        expander.add_row(spin_rounding)
-        fix_spin_icons(spin_rounding)
+        for title, field, hi in (
+            ("Gaps in", "gapsin", 100),
+            ("Gaps out", "gapsout", 100),
+            ("Border size", "bordersize", 20),
+        ):
+            step = UnsetStepRow(title, hi)
+            step.set_value(getattr(rule, field))
+            step.connect("value-changed", self._on_step_changed, index, field)
+            expander.add_row(step)
 
-        spin_decorate = Adw.SpinRow.new_with_range(-1, 1, 1)
-        spin_decorate.set_title("Decorate (-1=unset)")
-        spin_decorate.add_prefix(Gtk.Image.new_from_icon_name("applications-graphics-symbolic"))
-        spin_decorate.set_value(rule.decorate)
-        spin_decorate.connect("notify::value", self._on_spin_changed, index, "decorate")
-        expander.add_row(spin_decorate)
-        fix_spin_icons(spin_decorate)
+        more = Adw.ExpanderRow(
+            title="More rules", subtitle="Rounding, decorations, on created empty",
+        )
+        more.add_css_class("ws-more")
+        for title, field in (
+            ("Rounding", "rounding"), ("Decorate", "decorate"), ("Border", "border"),
+        ):
+            tri = Adw.ComboRow(title=title)
+            tri.set_model(Gtk.StringList.new(list(TRISTATE_LABELS)))
+            tri.set_selected(tristate_to_index(getattr(rule, field)))
+            tri.connect("notify::selected", self._on_tristate_changed, index, field)
+            more.add_row(tri)
 
-        spin_gapsin = Adw.SpinRow.new_with_range(-1, 100, 1)
-        spin_gapsin.set_title("Gaps In (-1=unset)")
-        spin_gapsin.add_prefix(Gtk.Image.new_from_icon_name("view-dual-symbolic"))
-        spin_gapsin.set_value(rule.gapsin)
-        spin_gapsin.connect("notify::value", self._on_spin_changed, index, "gapsin")
-        expander.add_row(spin_gapsin)
-        fix_spin_icons(spin_gapsin)
-
-        spin_gapsout = Adw.SpinRow.new_with_range(-1, 100, 1)
-        spin_gapsout.set_title("Gaps Out (-1=unset)")
-        spin_gapsout.add_prefix(Gtk.Image.new_from_icon_name("view-dual-symbolic"))
-        spin_gapsout.set_value(rule.gapsout)
-        spin_gapsout.connect("notify::value", self._on_spin_changed, index, "gapsout")
-        expander.add_row(spin_gapsout)
-        fix_spin_icons(spin_gapsout)
-
-        spin_border = Adw.SpinRow.new_with_range(-1, 1, 1)
-        spin_border.set_title("Border (-1=unset)")
-        spin_border.add_prefix(Gtk.Image.new_from_icon_name("focus-windows-symbolic"))
-        spin_border.set_value(rule.border)
-        spin_border.connect("notify::value", self._on_spin_changed, index, "border")
-        expander.add_row(spin_border)
-        fix_spin_icons(spin_border)
-
-        spin_bordersize = Adw.SpinRow.new_with_range(-1, 20, 1)
-        spin_bordersize.set_title("Border Size (-1=unset)")
-        spin_bordersize.add_prefix(Gtk.Image.new_from_icon_name("value-increase-symbolic"))
-        spin_bordersize.set_value(rule.bordersize)
-        spin_bordersize.connect("notify::value", self._on_spin_changed, index, "bordersize")
-        expander.add_row(spin_bordersize)
-        fix_spin_icons(spin_bordersize)
-
-        entry_oce = Adw.EntryRow(title="On Created Empty")
-        entry_oce.add_prefix(Gtk.Image.new_from_icon_name("utilities-terminal-symbolic"))
+        entry_oce = Adw.EntryRow(title="On created empty")
         entry_oce.set_text(rule.on_created_empty)
         entry_oce.connect("changed", self._on_text_changed, index, "on_created_empty")
-        expander.add_row(entry_oce)
+        more.add_row(entry_oce)
+        expander.add_row(more)
 
-        # Drag-and-drop reordering
+        remove = Adw.ActionRow()
+        btn_remove = Gtk.Button(label="Remove Workspace")
+        btn_remove.add_css_class("flat")
+        btn_remove.add_css_class("ws-remove")
+        btn_remove.set_valign(Gtk.Align.CENTER)
+        btn_remove.connect("clicked", self._on_delete_clicked, index)
+        remove.set_title("")
+        remove.add_suffix(btn_remove)
+        remove.add_css_class("ws-remove-row")
+        expander.add_row(remove)
+
+        # Drag-and-drop reordering, solo dentro il gruppo
         drag = Gtk.DragSource()
         drag.set_actions(Gdk.DragAction.MOVE)
         drag.connect("prepare", self._on_drag_prepare, index)
@@ -421,7 +376,7 @@ class WorkspacePanel(Adw.Window):
 
     def _on_add_clicked(self, btn: Gtk.Button) -> None:
         self._rules.append(WorkspaceRule())
-        self._rebuild_list()
+        self._rebuild_list(self._expanded_now() | {len(self._rules) - 1})
         self.emit("rules-changed")
 
     def _on_drag_prepare(self, source, x, y, index):
@@ -434,16 +389,19 @@ class WorkspacePanel(Adw.Window):
         src = self._drag_index
         if src < 0 or src == dest_index or src >= len(self._rules):
             return False
-        rule = self._rules.pop(src)
-        self._rules.insert(dest_index, rule)
-        self._rebuild_list()
+        moved = move_within_group(self._rules, src, dest_index, self._monitor_names)
+        if moved is None:
+            return False  # altro gruppo: il cambio di monitor passa dal combo
+        self._rules = moved
+        self._rebuild_list({dest_index})
         self.emit("rules-changed")
         return True
 
     def _on_delete_clicked(self, btn: Gtk.Button, index: int) -> None:
         if 0 <= index < len(self._rules):
+            expanded = {i if i < index else i - 1 for i in self._expanded_now() if i != index}
             self._rules.pop(index)
-            self._rebuild_list()
+            self._rebuild_list(expanded)
             self.emit("rules-changed")
 
     @staticmethod
@@ -461,35 +419,38 @@ class WorkspacePanel(Adw.Window):
         self._rules[index].workspace = text
         if expander:
             expander.set_title(self._ws_title(text))
+        badge = self._badges.get(index)
+        if badge is not None:
+            badge.set_label(_badge_text(text))
         self.emit("rules-changed")
 
-    def _on_monitor_changed(self, combo: Gtk.DropDown, pspec, index: int) -> None:
+    def _on_monitor_changed(self, combo: Adw.ComboRow, pspec, index: int) -> None:
         if self._building or index >= len(self._rules):
             return
         sel = combo.get_selected()
-        if sel == 0:
-            self._rules[index].monitor = ""
-        else:
-            options = [""] + self._monitor_names
-            if sel < len(options):
-                self._rules[index].monitor = options[sel]
+        options = [""] + self._monitor_names
+        if sel >= len(options):
+            return  # voce "non collegato": il monitor della regola non cambia
+        self._rules = set_monitor(self._rules, index, options[sel])
         self.emit("rules-changed")
+        # La riga passa al gruppo del nuovo monitor, restando espansa
+        GLib.idle_add(self._regroup, self._expanded_now() | {index})
+
+    def _regroup(self, expanded: set[int]) -> bool:
+        self._rebuild_list(expanded)
+        return False
 
     def _on_persistent_toggled(self, btn: Gtk.ToggleButton, index: int) -> None:
         if self._building or index >= len(self._rules):
             return
-        active = btn.get_active()
-        self._rules[index].persistent = active
-        if active:
-            btn.add_css_class("accent")
-        else:
-            btn.remove_css_class("accent")
+        self._rules[index].persistent = btn.get_active()
         self.emit("rules-changed")
 
     def _on_default_toggled(self, btn: Gtk.ToggleButton, index: int) -> None:
         if self._building or index >= len(self._rules):
             return
         active = btn.get_active()
+        btn.set_icon_name("starred-symbolic" if active else "non-starred-symbolic")
         self._rules[index].default = active
         # Ensure only one default per monitor
         if active:
@@ -498,21 +459,19 @@ class WorkspacePanel(Adw.Window):
                 for i, r in enumerate(self._rules):
                     if i != index and r.monitor == monitor and r.default:
                         r.default = False
-            self._rebuild_list()
-        else:
-            btn.remove_css_class("warning")
+            GLib.idle_add(self._regroup, self._expanded_now())
         self.emit("rules-changed")
 
-    def _on_advanced_changed(self, row: Adw.SwitchRow, pspec, index: int, field: str) -> None:
+    def _on_step_changed(self, row: UnsetStepRow, value: int, index: int, field: str) -> None:
         if self._building or index >= len(self._rules):
             return
-        setattr(self._rules[index], field, row.get_active())
+        setattr(self._rules[index], field, value)
         self.emit("rules-changed")
 
-    def _on_spin_changed(self, row: Adw.SpinRow, pspec, index: int, field: str) -> None:
+    def _on_tristate_changed(self, row: Adw.ComboRow, pspec, index: int, field: str) -> None:
         if self._building or index >= len(self._rules):
             return
-        setattr(self._rules[index], field, int(row.get_value()))
+        setattr(self._rules[index], field, tristate_from_index(row.get_selected()))
         self.emit("rules-changed")
 
     def _on_text_changed(self, row: Adw.EntryRow, index: int, field: str) -> None:

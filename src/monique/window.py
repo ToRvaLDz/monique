@@ -1294,16 +1294,16 @@ class MainWindow(Adw.ApplicationWindow):
         names = [m.name for m in self._monitors]
         descs = [m.description for m in self._monitors]
         enabled = [m.enabled for m in self._monitors]
+        models = [monitor_title(m, False) for m in self._monitors]
         dialog = WorkspacePanel(
             monitor_names=names,
             monitor_descriptions=descs,
             monitor_enabled=enabled,
-            application=self.get_application(),
+            monitor_models=models,
         )
         dialog.set_rules(self._workspace_rules)
         dialog.connect("rules-changed", self._on_workspace_rules_changed)
-        dialog.set_transient_for(self)
-        dialog.present()
+        dialog.present(self)
 
     def _on_workspace_rules_changed(self, panel: WorkspacePanel) -> None:
         self._workspace_rules = panel.get_rules()

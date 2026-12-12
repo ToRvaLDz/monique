@@ -161,6 +161,68 @@ _APP_CSS = """
 .linked-tab-dimmed {
     opacity: 0.45;
 }
+.ws-groups {
+    padding: 4px 28px 24px 28px;
+}
+.ws-group-header {
+    margin: 20px 4px 8px 4px;
+}
+.ws-group-title {
+    font-size: 14px;
+    font-weight: 700;
+}
+.ws-group-port {
+    font-size: 14px;
+    opacity: 0.6;
+}
+.ws-group-count {
+    font-size: 12px;
+    opacity: 0.65;
+}
+.ws-badge {
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 7px;
+    background: alpha(currentColor, 0.1);
+    font-size: 13px;
+    font-weight: 700;
+}
+.ws-toggle {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: 6px;
+}
+.ws-star {
+    color: alpha(currentColor, 0.45);
+}
+.ws-star:checked {
+    color: #f6d32d;
+    background: none;
+}
+.ws-pin {
+    color: alpha(currentColor, 0.45);
+}
+.ws-pin:checked {
+    color: @accent_color;
+    background: alpha(@accent_bg_color, 0.22);
+}
+.ws-remove {
+    min-height: 30px;
+    padding: 0 12px;
+    color: @destructive_color;
+    font-size: 13px;
+    font-weight: 700;
+}
+.ws-more:not(:checked) image.expander-row-arrow {
+    -gtk-icon-transform: rotate(0turn);
+}
+.step-value {
+    opacity: 0.7;
+}
+.ws-quick {
+    font-weight: 700;
+}
 .canvas-toolbar-separator {
     min-width: 1px;
     min-height: 20px;
