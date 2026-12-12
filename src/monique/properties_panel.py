@@ -9,45 +9,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, GLib, GObject, Gio
 
+from .widgets import fix_spin_icons
 from .models import (
     MonitorConfig, ResolutionMode, PositionMode, ScaleMode,
     Transform, VRR,
 )
-
-
-def _fix_spin_icons(widget: Gtk.Widget) -> None:
-    """Replace SpinRow +/- button icons with text labels after a delay."""
-    _LABELS = {
-        "list-add-symbolic": "+",
-        "list-remove-symbolic": "\u2212",
-        "value-increase-symbolic": "+",
-        "value-decrease-symbolic": "\u2212",
-    }
-
-    def _do_fix():
-        _walk(widget)
-        return False  # don't repeat
-
-    def _walk(w):
-        child = w.get_first_child()
-        while child:
-            next_s = child.get_next_sibling()
-            if isinstance(child, Gtk.Button):
-                icon = child.get_icon_name() or ""
-                if not icon:
-                    bc = child.get_child()
-                    if isinstance(bc, Gtk.Image):
-                        icon = bc.get_icon_name() or ""
-                if icon in _LABELS:
-                    child.set_icon_name("")
-                    lbl = Gtk.Label(label=_LABELS[icon])
-                    lbl.add_css_class("heading")
-                    child.set_child(lbl)
-            # Always recurse into all children
-            _walk(child)
-            child = next_s
-
-    GLib.timeout_add(150, _do_fix)
 
 
 class PropertiesPanel(Adw.PreferencesPage):
@@ -117,20 +83,20 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_width.set_title("Width")
         self._spin_width.connect("notify::value", self._on_changed)
         grp_res.add(self._spin_width)
-        _fix_spin_icons(self._spin_width)
+        fix_spin_icons(self._spin_width)
 
         self._spin_height = Adw.SpinRow.new_with_range(200, 8640, 1)
         self._spin_height.set_title("Height")
         self._spin_height.connect("notify::value", self._on_changed)
         grp_res.add(self._spin_height)
-        _fix_spin_icons(self._spin_height)
+        fix_spin_icons(self._spin_height)
 
         self._spin_refresh = Adw.SpinRow.new_with_range(1, 600, 0.001)
         self._spin_refresh.set_title("Refresh Rate")
         self._spin_refresh.set_digits(3)
         self._spin_refresh.connect("notify::value", self._on_changed)
         grp_res.add(self._spin_refresh)
-        _fix_spin_icons(self._spin_refresh)
+        fix_spin_icons(self._spin_refresh)
 
         # ── Position ─────────────────────────────────────────────────
         grp_pos = Adw.PreferencesGroup(title="Position")
@@ -146,13 +112,13 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_x.set_title("X")
         self._spin_x.connect("notify::value", self._on_changed)
         grp_pos.add(self._spin_x)
-        _fix_spin_icons(self._spin_x)
+        fix_spin_icons(self._spin_x)
 
         self._spin_y = Adw.SpinRow.new_with_range(-32768, 32768, 1)
         self._spin_y.set_title("Y")
         self._spin_y.connect("notify::value", self._on_changed)
         grp_pos.add(self._spin_y)
-        _fix_spin_icons(self._spin_y)
+        fix_spin_icons(self._spin_y)
 
         # ── Scale & Transform ────────────────────────────────────────
         grp_scale = Adw.PreferencesGroup(title="Scale &amp; Transform")
@@ -169,7 +135,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_scale.set_digits(2)
         self._spin_scale.connect("notify::value", self._on_changed)
         grp_scale.add(self._spin_scale)
-        _fix_spin_icons(self._spin_scale)
+        fix_spin_icons(self._spin_scale)
 
         self._combo_transform = Adw.ComboRow(title="Transform", icon_name="object-rotate-right-symbolic")
         transforms = Gtk.StringList.new([t.label for t in Transform])
@@ -218,7 +184,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_sdr_bright.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_sdr_bright)
         self._grp_adv.add(self._spin_sdr_bright)
-        _fix_spin_icons(self._spin_sdr_bright)
+        fix_spin_icons(self._spin_sdr_bright)
 
         self._spin_sdr_sat = Adw.SpinRow.new_with_range(0.0, 5.0, 0.05)
         self._spin_sdr_sat.set_title("SDR Saturation")
@@ -226,7 +192,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_sdr_sat.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_sdr_sat)
         self._grp_adv.add(self._spin_sdr_sat)
-        _fix_spin_icons(self._spin_sdr_sat)
+        fix_spin_icons(self._spin_sdr_sat)
 
         # ── Reserved Area ────────────────────────────────────────────
         self._grp_reserved = Adw.PreferencesGroup(title="Reserved Area")
@@ -236,25 +202,25 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_res_top.set_title("Top")
         self._spin_res_top.connect("notify::value", self._on_changed)
         self._grp_reserved.add(self._spin_res_top)
-        _fix_spin_icons(self._spin_res_top)
+        fix_spin_icons(self._spin_res_top)
 
         self._spin_res_bottom = Adw.SpinRow.new_with_range(0, 500, 1)
         self._spin_res_bottom.set_title("Bottom")
         self._spin_res_bottom.connect("notify::value", self._on_changed)
         self._grp_reserved.add(self._spin_res_bottom)
-        _fix_spin_icons(self._spin_res_bottom)
+        fix_spin_icons(self._spin_res_bottom)
 
         self._spin_res_left = Adw.SpinRow.new_with_range(0, 500, 1)
         self._spin_res_left.set_title("Left")
         self._spin_res_left.connect("notify::value", self._on_changed)
         self._grp_reserved.add(self._spin_res_left)
-        _fix_spin_icons(self._spin_res_left)
+        fix_spin_icons(self._spin_res_left)
 
         self._spin_res_right = Adw.SpinRow.new_with_range(0, 500, 1)
         self._spin_res_right.set_title("Right")
         self._spin_res_right.connect("notify::value", self._on_changed)
         self._grp_reserved.add(self._spin_res_right)
-        _fix_spin_icons(self._spin_res_right)
+        fix_spin_icons(self._spin_res_right)
 
         # ── HDR / EDID Override (Hyprland monitorv2 only) ──────────
         self._grp_hdr = Adw.PreferencesGroup(
@@ -285,7 +251,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_sdr_min_lum.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_sdr_min_lum)
         self._grp_hdr.add(self._spin_sdr_min_lum)
-        _fix_spin_icons(self._spin_sdr_min_lum)
+        fix_spin_icons(self._spin_sdr_min_lum)
 
         self._spin_sdr_max_lum = Adw.SpinRow.new_with_range(0.0, 2000.0, 1.0)
         self._spin_sdr_max_lum.set_title("SDR Max Luminance")
@@ -293,7 +259,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_sdr_max_lum.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_sdr_max_lum)
         self._grp_hdr.add(self._spin_sdr_max_lum)
-        _fix_spin_icons(self._spin_sdr_max_lum)
+        fix_spin_icons(self._spin_sdr_max_lum)
 
         self._spin_min_lum = Adw.SpinRow.new_with_range(0.0, 2000.0, 1.0)
         self._spin_min_lum.set_title("Min Luminance")
@@ -301,7 +267,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_min_lum.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_min_lum)
         self._grp_hdr.add(self._spin_min_lum)
-        _fix_spin_icons(self._spin_min_lum)
+        fix_spin_icons(self._spin_min_lum)
 
         self._spin_max_lum = Adw.SpinRow.new_with_range(0.0, 10000.0, 1.0)
         self._spin_max_lum.set_title("Max Luminance")
@@ -309,7 +275,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_max_lum.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_max_lum)
         self._grp_hdr.add(self._spin_max_lum)
-        _fix_spin_icons(self._spin_max_lum)
+        fix_spin_icons(self._spin_max_lum)
 
         self._spin_max_avg_lum = Adw.SpinRow.new_with_range(0.0, 10000.0, 1.0)
         self._spin_max_avg_lum.set_title("Max Avg Luminance")
@@ -317,7 +283,7 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_max_avg_lum.connect("notify::value", self._on_changed)
         self._hdr_dependent_rows.append(self._spin_max_avg_lum)
         self._grp_hdr.add(self._spin_max_avg_lum)
-        _fix_spin_icons(self._spin_max_avg_lum)
+        fix_spin_icons(self._spin_max_avg_lum)
 
         # Default to insensitive
         self._grp_hdr.set_sensitive(False)

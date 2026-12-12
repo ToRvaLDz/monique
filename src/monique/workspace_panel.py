@@ -5,9 +5,11 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Gdk, Adw, GLib, GObject
+from gi.repository import Gtk, Gdk, Adw, GObject
 
 from .models import WorkspaceRule
+from .quick_setup import show_quick_setup
+from .widgets import fix_spin_icons
 
 
 class WorkspacePanel(Adw.Window):
@@ -53,44 +55,6 @@ class WorkspacePanel(Adw.Window):
         self.set_default_size(w, h)
 
         self._build_ui()
-
-    # -- Helpers --------------------------------------------------------------
-
-    @staticmethod
-    def _fix_spin_icons(widget: Gtk.Widget) -> None:
-        """Replace SpinRow +/- button icons with text labels after a delay."""
-        _LABELS = {
-            "list-add-symbolic": "+",
-            "list-remove-symbolic": "\u2212",
-            "value-increase-symbolic": "+",
-            "value-decrease-symbolic": "\u2212",
-        }
-
-        def _do_fix():
-            _walk(widget)
-            return False  # don't repeat
-
-        def _walk(w):
-            child = w.get_first_child()
-            while child:
-                next_s = child.get_next_sibling()
-                # Check if this is a button with a spin icon
-                if isinstance(child, Gtk.Button):
-                    icon = child.get_icon_name() or ""
-                    if not icon:
-                        bc = child.get_child()
-                        if isinstance(bc, Gtk.Image):
-                            icon = bc.get_icon_name() or ""
-                    if icon in _LABELS:
-                        child.set_icon_name("")
-                        lbl = Gtk.Label(label=_LABELS[icon])
-                        lbl.add_css_class("heading")
-                        child.set_child(lbl)
-                # Always recurse into all children
-                _walk(child)
-                child = next_s
-
-        GLib.timeout_add(150, _do_fix)
 
     # -- UI building ----------------------------------------------------------
 
@@ -337,7 +301,7 @@ class WorkspacePanel(Adw.Window):
         spin_rounding.set_value(rule.rounding)
         spin_rounding.connect("notify::value", self._on_spin_changed, index, "rounding")
         expander.add_row(spin_rounding)
-        self._fix_spin_icons(spin_rounding)
+        fix_spin_icons(spin_rounding)
 
         spin_decorate = Adw.SpinRow.new_with_range(-1, 1, 1)
         spin_decorate.set_title("Decorate (-1=unset)")
@@ -345,7 +309,7 @@ class WorkspacePanel(Adw.Window):
         spin_decorate.set_value(rule.decorate)
         spin_decorate.connect("notify::value", self._on_spin_changed, index, "decorate")
         expander.add_row(spin_decorate)
-        self._fix_spin_icons(spin_decorate)
+        fix_spin_icons(spin_decorate)
 
         spin_gapsin = Adw.SpinRow.new_with_range(-1, 100, 1)
         spin_gapsin.set_title("Gaps In (-1=unset)")
@@ -353,7 +317,7 @@ class WorkspacePanel(Adw.Window):
         spin_gapsin.set_value(rule.gapsin)
         spin_gapsin.connect("notify::value", self._on_spin_changed, index, "gapsin")
         expander.add_row(spin_gapsin)
-        self._fix_spin_icons(spin_gapsin)
+        fix_spin_icons(spin_gapsin)
 
         spin_gapsout = Adw.SpinRow.new_with_range(-1, 100, 1)
         spin_gapsout.set_title("Gaps Out (-1=unset)")
@@ -361,7 +325,7 @@ class WorkspacePanel(Adw.Window):
         spin_gapsout.set_value(rule.gapsout)
         spin_gapsout.connect("notify::value", self._on_spin_changed, index, "gapsout")
         expander.add_row(spin_gapsout)
-        self._fix_spin_icons(spin_gapsout)
+        fix_spin_icons(spin_gapsout)
 
         spin_border = Adw.SpinRow.new_with_range(-1, 1, 1)
         spin_border.set_title("Border (-1=unset)")
@@ -369,7 +333,7 @@ class WorkspacePanel(Adw.Window):
         spin_border.set_value(rule.border)
         spin_border.connect("notify::value", self._on_spin_changed, index, "border")
         expander.add_row(spin_border)
-        self._fix_spin_icons(spin_border)
+        fix_spin_icons(spin_border)
 
         spin_bordersize = Adw.SpinRow.new_with_range(-1, 20, 1)
         spin_bordersize.set_title("Border Size (-1=unset)")
@@ -377,7 +341,7 @@ class WorkspacePanel(Adw.Window):
         spin_bordersize.set_value(rule.bordersize)
         spin_bordersize.connect("notify::value", self._on_spin_changed, index, "bordersize")
         expander.add_row(spin_bordersize)
-        self._fix_spin_icons(spin_bordersize)
+        fix_spin_icons(spin_bordersize)
 
         entry_oce = Adw.EntryRow(title="On Created Empty")
         entry_oce.add_prefix(Gtk.Image.new_from_icon_name("utilities-terminal-symbolic"))
@@ -429,184 +393,10 @@ class WorkspacePanel(Adw.Window):
             self._show_quick_setup_dialog()
 
     def _show_quick_setup_dialog(self) -> None:
-        dialog = Adw.Dialog()
-        dialog.set_title("Quick Setup")
-        dialog.set_content_width(500)
-        dialog.set_content_height(550)
-
-        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-
-        header = Adw.HeaderBar()
-        header.set_show_end_title_buttons(True)
-        header.set_show_start_title_buttons(False)
-
-        btn_generate = Gtk.Button(label="Generate")
-        btn_generate.add_css_class("suggested-action")
-        header.pack_end(btn_generate)
-        outer.append(header)
-
-        scroll = Gtk.ScrolledWindow(vexpand=True)
-        page = Adw.PreferencesPage()
-
-        # -- Total workspaces group --
-        grp_total = Adw.PreferencesGroup(title="Workspaces")
-        spin_total = Adw.SpinRow.new_with_range(1, 20, 1)
-        spin_total.set_title("Number of workspaces")
-        spin_total.set_value(10)
-        grp_total.add(spin_total)
-        self._fix_spin_icons(spin_total)
-        page.add(grp_total)
-
-        # -- Per-monitor distribution --
-        # Sort: enabled first, disabled last
-        monitor_order: list[int] = sorted(
-            range(len(self._monitor_names)),
-            key=lambda i: (not self._monitor_enabled[i], i),
+        show_quick_setup(
+            self, self._monitor_names, self._monitor_descriptions,
+            self._monitor_enabled, self._generate_rules,
         )
-        # Parallel lists: spin values preserved across rebuilds
-        spin_values: list[int] = [0] * len(self._monitor_names)
-
-        grp_dist = Adw.PreferencesGroup(
-            title="Distribution",
-            description="Drag to reorder monitor priority",
-        )
-        monitor_listbox = Gtk.ListBox()
-        monitor_listbox.add_css_class("boxed-list")
-        monitor_listbox.set_selection_mode(Gtk.SelectionMode.NONE)
-        grp_dist.add(monitor_listbox)
-
-        summary_label = Gtk.Label(
-            label="",
-            halign=Gtk.Align.END,
-            margin_top=8,
-            margin_end=12,
-            margin_bottom=4,
-        )
-        summary_label.add_css_class("dim-label")
-        summary_label.add_css_class("caption")
-        grp_dist.add(summary_label)
-
-        page.add(grp_dist)
-
-        scroll.set_child(page)
-        outer.append(scroll)
-        dialog.set_child(outer)
-
-        # -- State helpers ---
-        distributing = [False]
-        qs_drag = [-1]  # mutable drag source rank
-        spin_rows: list[Adw.SpinRow] = []
-
-        def build_monitor_rows() -> None:
-            """(Re)build the monitor ListBox from monitor_order."""
-            # Save current values
-            for i, spin in enumerate(spin_rows):
-                spin_values[monitor_order[i]] = int(spin.get_value())
-
-            spin_rows.clear()
-            while True:
-                row = monitor_listbox.get_row_at_index(0)
-                if row is None:
-                    break
-                monitor_listbox.remove(row)
-
-            for rank, idx in enumerate(monitor_order):
-                name = self._monitor_names[idx]
-                enabled = self._monitor_enabled[idx]
-                spin = Adw.SpinRow.new_with_range(0, 20, 1)
-                title = f"Workspaces for {name}"
-                if not enabled:
-                    title += " (disabled)"
-                spin.set_title(title)
-                if idx < len(self._monitor_descriptions) and self._monitor_descriptions[idx]:
-                    spin.set_subtitle(self._monitor_descriptions[idx])
-                    spin.set_subtitle_lines(1)
-                    spin.set_title_lines(1)
-                spin.set_margin_top(8)
-                spin.set_margin_bottom(8)
-                if not enabled:
-                    spin.set_sensitive(False)
-                spin.set_value(spin_values[idx])
-                spin.connect("notify::value", on_monitor_spin_changed)
-
-                # DnD
-                drag = Gtk.DragSource()
-                drag.set_actions(Gdk.DragAction.MOVE)
-                drag.connect("prepare", on_qs_drag_prepare, rank)
-                spin.add_controller(drag)
-
-                drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
-                drop.connect("drop", on_qs_drop, rank)
-                spin.add_controller(drop)
-
-                monitor_listbox.append(spin)
-                spin_rows.append(spin)
-                self._fix_spin_icons(spin)
-
-        def on_qs_drag_prepare(source, x, y, rank):
-            qs_drag[0] = rank
-            return Gdk.ContentProvider.new_for_value(
-                GObject.Value(GObject.TYPE_STRING, str(rank))
-            )
-
-        def on_qs_drop(target, value, x, y, dest_rank):
-            src = qs_drag[0]
-            if src < 0 or src == dest_rank or src >= len(monitor_order):
-                return False
-            idx = monitor_order.pop(src)
-            monitor_order.insert(dest_rank, idx)
-            build_monitor_rows()
-            update_summary()
-            return True
-
-        def distribute(total: int) -> None:
-            distributing[0] = True
-            enabled = [r for r, i in enumerate(monitor_order) if self._monitor_enabled[i]]
-            n = len(enabled)
-            if n == 0:
-                distributing[0] = False
-                return
-            base = total // n
-            extra = total % n
-            for pos, rank in enumerate(enabled):
-                spin_rows[rank].set_value(base + (1 if pos < extra else 0))
-            distributing[0] = False
-            update_summary()
-
-        def update_summary() -> None:
-            assigned = sum(int(s.get_value()) for s in spin_rows)
-            total = int(spin_total.get_value())
-            summary_label.set_label(f"Assigned {assigned} / {total}")
-            if assigned != total:
-                summary_label.add_css_class("error")
-            else:
-                summary_label.remove_css_class("error")
-
-        def on_total_changed(row: Adw.SpinRow, pspec) -> None:
-            if not distributing[0]:
-                distribute(int(row.get_value()))
-
-        def on_monitor_spin_changed(row: Adw.SpinRow, pspec) -> None:
-            if not distributing[0]:
-                update_summary()
-
-        spin_total.connect("notify::value", on_total_changed)
-
-        # Build initial rows and distribute
-        build_monitor_rows()
-        distribute(int(spin_total.get_value()))
-
-        def on_generate_clicked(btn: Gtk.Button) -> None:
-            total = int(spin_total.get_value())
-            # Use monitor_order for workspace assignment order
-            distribution = {}
-            for rank, idx in enumerate(monitor_order):
-                distribution[self._monitor_names[idx]] = int(spin_rows[rank].get_value())
-            dialog.force_close()
-            self._generate_rules(total, distribution)
-
-        btn_generate.connect("clicked", on_generate_clicked)
-        dialog.present(self)
 
     def _generate_rules(
         self, total: int, distribution: dict[str, int]
