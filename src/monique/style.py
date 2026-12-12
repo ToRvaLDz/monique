@@ -140,6 +140,27 @@ _APP_CSS = """
     border-radius: 9px;
     background: alpha(currentColor, 0.12);
 }
+.panel-tabs {
+    margin: 14px 16px 0 16px;
+}
+.linked-tabs {
+    padding: 2px;
+    border-radius: 8px;
+    background: alpha(black, 0.18);
+}
+.linked-tab {
+    min-height: 30px;
+    padding: 0;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+}
+.linked-tab:checked {
+    background: alpha(@window_fg_color, 0.14);
+}
+.linked-tab-dimmed {
+    opacity: 0.45;
+}
 .canvas-toolbar-separator {
     min-width: 1px;
     min-height: 20px;
