@@ -44,3 +44,17 @@ def profile_menu_rows(
         base = max(synthetic_index - 1, 0)
         return MenuView(rows, base, options[base], True)
     return MenuView(rows, selected, options[selected], False)
+
+
+def revert_target(modified_name: str, profile_names: list[str]) -> str | None:
+    """Profilo da ricaricare per annullare le modifiche non salvate.
+
+    Toglie esattamente un ``*`` finale dal nome della voce sintetica.  ``None``
+    significa "ricarica lo stato live": è il caso di "(Current)" e di un
+    profilo che nel frattempo non esiste più.  Serve un helper perché dopo
+    ``_mark_dirty`` il nome base della finestra è già "X*".
+    """
+    base = modified_name[:-1] if modified_name.endswith("*") else modified_name
+    if base == "(Current)" or base not in profile_names:
+        return None
+    return base

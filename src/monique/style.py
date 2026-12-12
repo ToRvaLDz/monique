@@ -70,6 +70,29 @@ _APP_CSS = """
     font-weight: 700;
     padding: 0 16px;
 }
+.unsaved-banner {
+    min-height: 46px;
+    padding: 0 10px 0 18px;
+    background: @accent_bg_color;
+    color: @accent_fg_color;
+}
+.unsaved-banner-title {
+    font-weight: 700;
+}
+.unsaved-banner-button {
+    min-height: 30px;
+    padding: 0 14px;
+    border-radius: 6px;
+    border: none;
+    box-shadow: none;
+    background: rgba(255, 255, 255, 0.18);
+    color: @accent_fg_color;
+    font-size: 13px;
+    font-weight: 700;
+}
+.unsaved-banner-button:hover {
+    background: rgba(255, 255, 255, 0.28);
+}
 .canvas-toolbar-separator {
     min-width: 1px;
     min-height: 20px;

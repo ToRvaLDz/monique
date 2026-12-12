@@ -85,3 +85,27 @@ def test_invalid_selection_checks_nothing():
     view = profile_menu_rows(["(Current)", "A"], 99, None)
     assert view.checked == -1
     assert view.label == ""
+
+
+def test_revert_target_strips_one_star():
+    from monique.profile_state import revert_target
+
+    assert revert_target("Home Office*", ["Home Office", "Laptop only"]) == "Home Office"
+
+
+def test_revert_target_current_reloads_live_state():
+    from monique.profile_state import revert_target
+
+    assert revert_target("(Current)*", ["Home Office"]) is None
+
+
+def test_revert_target_deleted_profile_reloads_live_state():
+    from monique.profile_state import revert_target
+
+    assert revert_target("Gone*", ["Home Office"]) is None
+
+
+def test_revert_target_strips_exactly_one_star():
+    from monique.profile_state import revert_target
+
+    assert revert_target("A**", ["A", "A*"]) == "A*"

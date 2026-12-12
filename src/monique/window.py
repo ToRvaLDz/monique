@@ -11,6 +11,8 @@ from .canvas import MonitorCanvas
 from .canvas_toolbar import CanvasToolbar
 from .osd import MonitorOSD
 from .profile_menu import ProfileMenu, ProfileSelection
+from .profile_state import revert_target
+from .unsaved_banner import UnsavedBanner
 from .style import install_css
 from .layout import follow_resize
 from .properties_panel import PropertiesPanel
@@ -99,6 +101,15 @@ class MainWindow(Adw.ApplicationWindow):
 
     __gtype_name__ = "MainWindow"
 
+    @property
+    def _dirty(self) -> bool:
+        return self._dirty_flag
+
+    @_dirty.setter
+    def _dirty(self, value: bool) -> None:
+        self._dirty_flag = value
+        self._sync_unsaved_ui()
+
     def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="Monique", default_width=1100, default_height=700)
         self._ipc, self._compositor_found = _detect_ipc()
@@ -113,7 +124,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._inhibit_profile_switch: bool = False
         self._synthetic_index: int | None = None  # voce "X*" nel modello profili
         self._osds: list[MonitorOSD] = []
-        self._dirty: bool = False
+        self._dirty_flag: bool = False
+        self._banner: UnsavedBanner | None = None
+        self._dirty = False
         self._current_modified_profile: Profile | None = None
         self._lid_closed: bool = False
         self._inhibit_monitor_switch: bool = False
@@ -249,6 +262,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._toast_overlay.set_child(self._split)
         toolbar_view = Adw.ToolbarView()
         toolbar_view.add_top_bar(header)
+        self._banner = UnsavedBanner(
+            on_revert=self._revert_unsaved,
+            on_save=lambda: self.activate_action("win.save", None),
+        )
+        toolbar_view.add_top_bar(self._banner)
         toolbar_view.set_content(self._toast_overlay)
         self.set_content(toolbar_view)
 
@@ -1233,6 +1251,42 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ── Dirty tracking ─────────────────────────────────────────────
 
+    def _sync_unsaved_ui(self) -> None:
+        """Show or hide the unsaved-changes banner; tolerates a partial state."""
+        banner = self._banner
+        if banner is None:
+            return
+        modified = self._current_modified_profile
+        if self._dirty and modified is not None:
+            base = modified.name[:-1] if modified.name.endswith("*") else modified.name
+            if base == "(Current)":
+                banner.set_text("Current layout has unsaved changes")
+            else:
+                banner.set_text(f"Profile \u201c{base}\u201d has unsaved changes")
+        elif self._dirty:
+            banner.set_text("Unsaved changes")
+        banner.set_revealed(self._dirty)
+
+    def _revert_unsaved(self) -> None:
+        """Drop the unsaved edits and reload the profile (or the live state) they came from."""
+        modified = self._current_modified_profile
+        if modified is None:
+            self._dirty = False
+            return
+        target = revert_target(modified.name, self._profile_mgr.list_profiles())
+        self._last_applied_time = 0.0
+        self._dirty = False
+        self._current_modified_profile = None
+        self._inhibit_profile_switch = True
+        self._refresh_profile_list()
+        self._select_profile_by_name(target or "")
+        self._inhibit_profile_switch = False
+        profile = self._profile_mgr.load(target) if target else None
+        if profile:
+            self._load_profile(profile)
+        else:
+            self._load_current_state()
+
     def _mark_dirty(self) -> None:
         """Switch dropdown to (Current) when the user modifies anything."""
         self._last_applied_time = 0.0 # reset last applied time as config has changed
@@ -1249,6 +1303,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._refresh_profile_list()
         self._inhibit_profile_switch = False
         self._select_profile_by_name(self._current_modified_profile.name)
+        self._sync_unsaved_ui()
 
     # ── Canvas Events ────────────────────────────────────────────────
 
