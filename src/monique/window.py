@@ -5,7 +5,7 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Gdk, Adw, GLib, Gio
+from gi.repository import Gtk, Gdk, Adw, GLib, Gio, Pango
 
 from .canvas import MonitorCanvas
 from .layout import follow_resize
@@ -183,6 +183,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._dirty: bool = False
         self._current_modified_profile: Profile | None = None
         self._lid_closed: bool = False
+        self._inhibit_monitor_switch: bool = False
+        self._monitor_labels_compact: list[str] = []
+        self._monitor_labels_full: list[str] = []
         self._app_settings = load_app_settings()
         # time of last successful application of curr config (0 = never applied since change)
         self._last_applied_time: float = 0.0
@@ -278,7 +281,35 @@ class MainWindow(Adw.ApplicationWindow):
             )
         self._props.connect("property-changed", self._on_property_changed)
         scroll.set_child(self._props)
-        self._split.set_sidebar(scroll)
+        scroll.set_hexpand(True)
+        scroll.set_vexpand(True)
+
+        # Sidebar: monitor picker (quick access to disabled monitors too) above
+        # the properties panel
+        picker = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        picker.set_margin_start(12)
+        picker.set_margin_end(12)
+        picker.set_margin_top(12)
+        picker.set_margin_bottom(6)
+
+        picker_title = Gtk.Label(label="Select Monitor", xalign=0)
+        picker_title.add_css_class("heading")
+        picker.append(picker_title)
+
+        self._monitor_dropdown = Gtk.DropDown(hexpand=True)
+        self._monitor_dropdown.set_tooltip_text("Select monitor")
+        self._monitor_dropdown.set_sensitive(False)
+        self._build_monitor_dropdown_factories()
+        self._monitor_dropdown.connect(
+            "notify::selected", self._on_monitor_dropdown_selected
+        )
+        picker.append(self._monitor_dropdown)
+
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        sidebar.append(picker)
+        sidebar.append(Gtk.Separator())
+        sidebar.append(scroll)
+        self._split.set_sidebar(sidebar)
 
         # Status bar
         self._status = Gtk.Label(label="Ready", xalign=0)
@@ -356,6 +387,39 @@ class MainWindow(Adw.ApplicationWindow):
             tooltip_text="Menu",
         )
         header.pack_end(menu_btn)
+
+    def _build_monitor_dropdown_factories(self) -> None:
+        """Show a compact label in the button and the full one in the popup."""
+        btn_factory = Gtk.SignalListItemFactory()
+
+        def setup_btn(factory, list_item):
+            list_item.set_child(
+                Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            )
+
+        def bind_btn(factory, list_item):
+            pos = list_item.get_position()
+            labels = self._monitor_labels_compact
+            list_item.get_child().set_label(
+                labels[pos] if 0 <= pos < len(labels) else ""
+            )
+
+        btn_factory.connect("setup", setup_btn)
+        btn_factory.connect("bind", bind_btn)
+
+        list_factory = Gtk.SignalListItemFactory()
+
+        def setup_list(factory, list_item):
+            list_item.set_child(Gtk.Label(xalign=0))
+
+        def bind_list(factory, list_item):
+            list_item.get_child().set_label(list_item.get_item().get_string())
+
+        list_factory.connect("setup", setup_list)
+        list_factory.connect("bind", bind_list)
+
+        self._monitor_dropdown.set_factory(btn_factory)
+        self._monitor_dropdown.set_list_factory(list_factory)
 
     def _on_preferences(self, action: Gio.SimpleAction, param) -> None:
         """Show the preferences dialog."""
@@ -601,6 +665,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._app_settings["use_port_names"] = new_val
         save_app_settings(self._app_settings)
         self._canvas.set_use_description(not new_val)
+        self._refresh_monitor_dropdown()
         mode = "port names" if new_val else "descriptions"
         self._toast(f"Monitor identification: {mode}")
 
@@ -796,6 +861,7 @@ class MainWindow(Adw.ApplicationWindow):
             if self._monitors:
                 self._canvas.selected_index = 0
                 self._update_properties_for_selected()
+            self._refresh_monitor_dropdown()
             n_enabled = sum(1 for m in self._monitors if m.enabled)
             n_disabled = sum(1 for m in self._monitors if not m.enabled)
             parts = [f"{n_enabled} active"]
@@ -892,6 +958,69 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             self._props.update_from_monitor(None)
 
+    # ── Monitor picker ───────────────────────────────────────────────
+
+    def _monitor_label(self, m: MonitorConfig) -> tuple[str, str]:
+        """Return the (compact, full) dropdown labels for a monitor."""
+        port = m.name or ""
+        desc = m.description or ""
+        use_port = self._app_settings.get("use_port_names", False)
+
+        if use_port or not desc:
+            full = compact = port or desc or "?"
+        else:
+            full = f"{desc} ({port})" if port and port not in desc else desc
+            compact = f"{desc[:14].rstrip()}… ({port})" if len(desc) > 14 and port else desc
+
+        if not m.enabled:
+            full += " — disabled"
+            compact += " — disabled"
+        return compact, full
+
+    def _refresh_monitor_dropdown(self) -> None:
+        """Rebuild the monitor picker and sync it with the canvas selection."""
+        compact_labels: list[str] = []
+        full_labels: list[str] = []
+        for m in self._monitors:
+            compact, full = self._monitor_label(m)
+            compact_labels.append(compact)
+            full_labels.append(full)
+
+        # Avoid rebuilding the model on every property tweak: it would close
+        # an open popover and needlessly re-bind all rows.
+        if (compact_labels != self._monitor_labels_compact
+                or full_labels != self._monitor_labels_full):
+            self._monitor_labels_compact = compact_labels
+            self._monitor_labels_full = full_labels
+            self._inhibit_monitor_switch = True
+            self._monitor_dropdown.set_model(Gtk.StringList.new(full_labels))
+            self._inhibit_monitor_switch = False
+
+        self._monitor_dropdown.set_sensitive(bool(self._monitors))
+        self._sync_monitor_dropdown(self._canvas.selected_index)
+
+    def _sync_monitor_dropdown(self, index: int) -> None:
+        """Reflect a canvas selection in the monitor dropdown."""
+        if self._inhibit_monitor_switch:
+            return
+        model = self._monitor_dropdown.get_model()
+        n_items = model.get_n_items() if model is not None else 0
+        self._inhibit_monitor_switch = True
+        if 0 <= index < n_items:
+            self._monitor_dropdown.set_selected(index)
+        else:
+            self._monitor_dropdown.set_selected(Gtk.INVALID_LIST_POSITION)
+        self._inhibit_monitor_switch = False
+
+    def _on_monitor_dropdown_selected(self, dropdown: Gtk.DropDown, pspec) -> None:
+        """Select the monitor picked from the top dropdown."""
+        if self._inhibit_monitor_switch:
+            return
+        idx = dropdown.get_selected()
+        if 0 <= idx < len(self._monitors):
+            self._canvas.selected_index = idx
+            self._canvas.center_on(idx)
+
     def _load_profile(self, profile: Profile) -> None:
         """Load a profile into the UI."""
         self._monitors = profile.monitors
@@ -905,6 +1034,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self._monitors:
             self._canvas.selected_index = 0
             self._update_properties_for_selected()
+        self._refresh_monitor_dropdown()
         self._update_clamshell_indicators()
         self._set_status(f"Loaded profile: {profile.name}")
 
@@ -1173,6 +1303,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_monitor_selected(self, canvas: MonitorCanvas, index: int) -> None:
         self._update_properties_for_selected()
+        self._sync_monitor_dropdown(index)
 
     def _on_monitor_double_clicked(self, canvas: MonitorCanvas, index: int) -> None:
         self._show_osd(index)
@@ -1205,6 +1336,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._enforce_single_default_monitor()
         self._follow_selected_resize()
         self._mark_dirty()
+        self._refresh_monitor_dropdown()
         self._canvas.queue_draw()
 
     def _enforce_single_default_monitor(self) -> None:

@@ -136,6 +136,21 @@ class MonitorCanvas(Gtk.DrawingArea):
             self._clamshell_indices = indices
             self.queue_draw()
 
+    def center_on(self, index: int) -> None:
+        """Pan the view so monitor *index* is centered, keeping the zoom."""
+        if not (0 <= index < len(self._monitors)):
+            return
+        w = self.get_width()
+        h = self.get_height()
+        if not w or not h:
+            return
+        m = self._monitors[index]
+        cx = m.x + m.logical_width / 2
+        cy = m.y + m.logical_height / 2
+        self._pan_x = w / 2 - cx * self._zoom
+        self._pan_y = h / 2 - cy * self._zoom
+        self.queue_draw()
+
     def _auto_fit(self) -> None:
         """Auto-fit zoom and pan to show all monitors."""
         if not self._monitors:
