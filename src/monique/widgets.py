@@ -114,6 +114,7 @@ class UnsetStepRow(Adw.ActionRow):
         super().__init__(title=title)
         self._hi = hi
         self._value = UNSET
+        self._syncing = False
 
         self._entry = Gtk.Entry(text=format_unset(UNSET))
         self._entry.add_css_class("numeric")
@@ -125,6 +126,7 @@ class UnsetStepRow(Adw.ActionRow):
         self._entry.set_tooltip_text(f"Number from 0 to {hi}, or Unset")
         self._entry.update_property([Gtk.AccessibleProperty.LABEL], [title])
         self._entry.connect("activate", lambda *_: self._commit_text(False))
+        self._entry.connect("changed", lambda *_: self._live_commit())
         focus = Gtk.EventControllerFocus()
         focus.connect("leave", lambda *_: self._commit_text(True))
         self._entry.add_controller(focus)
@@ -159,6 +161,26 @@ class UnsetStepRow(Adw.ActionRow):
         if notify:
             self.emit("value-changed", value)
 
+    def _live_commit(self) -> None:
+        """Salva subito un testo valido, così chiudere il dialogo non lo perde.
+
+        Non riscrive il campo mentre si digita: la normalizzazione del testo
+        (limiti, "007" -> "7") avviene con Invio o lasciando il campo.
+        """
+        text = self._entry.get_text()
+        # Campo vuoto a metà digitazione: si decide con Invio o uscendo
+        if self._syncing or not text.strip():
+            return
+        value = parse_unset(text)
+        if value is None:
+            return
+        value = max(UNSET, min(self._hi, value))
+        if value != self._value:
+            self._value = value
+            self._minus.set_sensitive(value > UNSET)
+            self._plus.set_sensitive(value < self._hi)
+            self.emit("value-changed", value)
+
     def _commit_text(self, revert_invalid: bool) -> None:
         text = self._entry.get_text()
         value = UNSET if not text.strip() else parse_unset(text)
@@ -179,6 +201,10 @@ class UnsetStepRow(Adw.ActionRow):
     def _sync(self) -> None:
         text = format_unset(self._value)
         if self._entry.get_text() != text:
-            self._entry.set_text(text)
+            self._syncing = True
+            try:
+                self._entry.set_text(text)
+            finally:
+                self._syncing = False
         self._minus.set_sensitive(self._value > UNSET)
         self._plus.set_sensitive(self._value < self._hi)

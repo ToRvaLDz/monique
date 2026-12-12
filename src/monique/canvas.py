@@ -370,6 +370,8 @@ class MonitorCanvas(Gtk.DrawingArea):
             self._dragging = False
             if actually_moved:
                 self.emit("monitor-moved", self._selected)
+                # Lo spostamento cambia i bordi di "fit": aggiorna la percentuale
+                self._notify_zoom()
 
     def _on_pan_begin(self, gesture: Gtk.GestureDrag, x: float, y: float) -> None:
         self._panning = True
