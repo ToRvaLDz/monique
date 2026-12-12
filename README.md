@@ -45,22 +45,22 @@
 <table>
   <tr>
     <td align="center">
-      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/1.png"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/1.png" width="400" alt="Monitor layout editor"></a>
+      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/1.png?v=1.0.0"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/1.png?v=1.0.0" width="400" alt="Layout editor with the properties sidebar"></a>
       <br><sub>Layout editor</sub>
     </td>
     <td align="center">
-      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/2.png"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/2.png" width="400" alt="Workspace rules"></a>
-      <br><sub>Workspace rules</sub>
+      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/2.png?v=1.0.0"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/2.png?v=1.0.0" width="400" alt="Advanced settings with unsaved changes"></a>
+      <br><sub>Advanced settings and unsaved changes</sub>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/3.png"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/3.png" width="400" alt="Quick setup wizard"></a>
-      <br><sub>Quick setup</sub>
+      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/3.png?v=1.0.0"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/3.png?v=1.0.0" width="400" alt="Workspace rules grouped by monitor"></a>
+      <br><sub>Workspace rules</sub>
     </td>
     <td align="center">
-      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/4.png"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/4.png" width="400" alt="SDDM preferences"></a>
-      <br><sub>SDDM integration</sub>
+      <a href="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/4.png?v=1.0.0"><img src="https://raw.githubusercontent.com/ToRvaLDz/monique/main/data/screenshots/4.png?v=1.0.0" width="400" alt="Light theme"></a>
+      <br><sub>Light theme</sub>
     </td>
   </tr>
 </table>
