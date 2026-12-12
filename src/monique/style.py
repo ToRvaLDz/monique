@@ -25,6 +25,7 @@ _APP_CSS = """
     background: rgba(255, 255, 255, 0.1);
 }
 .canvas-toolbar-zoom {
+    font-weight: 400;
     min-width: 56px;
     font-size: 13px;
 }
@@ -49,6 +50,7 @@ _APP_CSS = """
     padding: 6px 10px 4px 10px;
 }
 .profile-row {
+    font-weight: 400;
     min-height: 34px;
     padding: 0 10px;
     border-radius: 6px;
@@ -92,6 +94,51 @@ _APP_CSS = """
 }
 .unsaved-banner-button:hover {
     background: rgba(255, 255, 255, 0.28);
+}
+.panel-header {
+    margin: 8px 16px 0 16px;
+}
+.panel-default-list {
+    margin: 14px 16px 0 16px;
+}
+.monitor-picker {
+    font-weight: 400;
+    padding: 6px;
+    border-radius: 12px;
+}
+.picker-tile {
+    min-width: 52px;
+    min-height: 52px;
+    border-radius: 12px;
+    background: alpha(@accent_bg_color, 0.25);
+}
+.picker-title {
+    font-size: 18px;
+    font-weight: 700;
+}
+.picker-subtitle {
+    font-size: 12px;
+    opacity: 0.65;
+}
+.picker-popover > contents {
+    padding: 6px;
+    border-radius: 12px;
+}
+.picker-row {
+    font-weight: 400;
+    min-height: 44px;
+    padding: 4px 10px;
+    border-radius: 8px;
+}
+.picker-row-checked {
+    background: alpha(currentColor, 0.08);
+}
+.picker-chip {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 9px;
+    background: alpha(currentColor, 0.12);
 }
 .canvas-toolbar-separator {
     min-width: 1px;

@@ -16,8 +16,8 @@ from .models import (
 )
 
 
-class PropertiesPanel(Adw.PreferencesPage):
-    """Side panel showing properties of the selected monitor."""
+class PropertiesPanel(Gtk.Box):
+    """Side panel showing the selected monitor: picker header and property pages."""
 
     __gtype_name__ = "PropertiesPanel"
 
@@ -26,48 +26,52 @@ class PropertiesPanel(Adw.PreferencesPage):
     }
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self._monitor: MonitorConfig | None = None
         self._building = False
         self._backend: str = "hyprland"  # "hyprland", "sway", "niri" or "umbriel"
         self._hyprland_icc: bool = False
         self._hdr_dependent_rows: list[Gtk.Widget] = []
+        self._picker = None
 
         self._build_ui()
 
     def _build_ui(self) -> None:
-        # ── Monitor Info ─────────────────────────────────────────────
-        grp_info = Adw.PreferencesGroup(title="Monitor")
-        self.add(grp_info)
+        # ── Header: selettore monitor + interruttore Enabled ─────────
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header.add_css_class("panel-header")
+        self._picker_slot = Gtk.Box(hexpand=True)
+        header.append(self._picker_slot)
 
-        self._row_name = Adw.ActionRow(title="Name", icon_name="video-display-symbolic")
-        self._lbl_name = Gtk.Label(label="—", xalign=1)
-        self._lbl_name.add_css_class("dim-label")
-        self._row_name.add_suffix(self._lbl_name)
-        grp_info.add(self._row_name)
-
-        self._row_desc = Adw.ActionRow(title="Description", icon_name="text-x-generic-symbolic")
-        self._lbl_desc = Gtk.Label(label="—", xalign=1, wrap=True, max_width_chars=24)
-        self._lbl_desc.add_css_class("dim-label")
-        self._row_desc.add_suffix(self._lbl_desc)
-        grp_info.add(self._row_desc)
-
-        self._sw_enabled = Adw.SwitchRow(title="Enabled", icon_name="system-shutdown-symbolic")
+        self._sw_enabled = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self._sw_enabled.set_tooltip_text("Enabled")
+        self._sw_enabled.update_property([Gtk.AccessibleProperty.LABEL], ["Enabled"])
         self._sw_enabled.connect("notify::active", self._on_changed)
-        grp_info.add(self._sw_enabled)
+        header.append(self._sw_enabled)
         self._enabled_locked = False
+        self.append(header)
 
+        # ── Monitor predefinito ──────────────────────────────────────
+        default_list = Gtk.ListBox()
+        default_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        default_list.add_css_class("boxed-list")
+        default_list.add_css_class("panel-default-list")
         self._sw_default = Adw.SwitchRow(
-            title="Default Monitor",
-            subtitle="Focused at startup (Niri, Hyprland and Umbriel only)",
-            icon_name="starred-symbolic",
+            title="Default monitor",
+            subtitle="Focused at startup",
         )
         self._sw_default.connect("notify::active", self._on_changed)
-        grp_info.add(self._sw_default)
+        default_list.append(self._sw_default)
+        self.append(default_list)
+
+        # Le pagine di proprietà scorrono da sole
+        self._page = Adw.PreferencesPage()
+        self._page.set_vexpand(True)
+        self.append(self._page)
 
         # ── Resolution ───────────────────────────────────────────────
         grp_res = Adw.PreferencesGroup(title="Resolution")
-        self.add(grp_res)
+        self._page.add(grp_res)
 
         self._combo_res_mode = Adw.ComboRow(title="Mode", icon_name="preferences-other-symbolic")
         modes = Gtk.StringList.new([m.value for m in ResolutionMode])
@@ -100,7 +104,7 @@ class PropertiesPanel(Adw.PreferencesPage):
 
         # ── Position ─────────────────────────────────────────────────
         grp_pos = Adw.PreferencesGroup(title="Position")
-        self.add(grp_pos)
+        self._page.add(grp_pos)
 
         self._combo_pos_mode = Adw.ComboRow(title="Mode", icon_name="preferences-other-symbolic")
         pos_modes = Gtk.StringList.new([m.value for m in PositionMode])
@@ -122,7 +126,7 @@ class PropertiesPanel(Adw.PreferencesPage):
 
         # ── Scale & Transform ────────────────────────────────────────
         grp_scale = Adw.PreferencesGroup(title="Scale &amp; Transform")
-        self.add(grp_scale)
+        self._page.add(grp_scale)
 
         self._combo_scale_mode = Adw.ComboRow(title="Scale Mode")
         scale_modes = Gtk.StringList.new([m.value for m in ScaleMode])
@@ -145,7 +149,7 @@ class PropertiesPanel(Adw.PreferencesPage):
 
         # ── Advanced ─────────────────────────────────────────────────
         self._grp_adv = Adw.PreferencesGroup(title="Advanced")
-        self.add(self._grp_adv)
+        self._page.add(self._grp_adv)
 
         self._combo_mirror = Adw.ComboRow(title="Mirror Of", icon_name="edit-copy-symbolic")
         self._combo_mirror.connect("notify::selected", self._on_changed)
@@ -196,7 +200,7 @@ class PropertiesPanel(Adw.PreferencesPage):
 
         # ── Reserved Area ────────────────────────────────────────────
         self._grp_reserved = Adw.PreferencesGroup(title="Reserved Area")
-        self.add(self._grp_reserved)
+        self._page.add(self._grp_reserved)
 
         self._spin_res_top = Adw.SpinRow.new_with_range(0, 500, 1)
         self._spin_res_top.set_title("Top")
@@ -227,7 +231,7 @@ class PropertiesPanel(Adw.PreferencesPage):
             title="HDR / EDID Override",
             description="Hyprland 0.50+ (monitorv2)",
         )
-        self.add(self._grp_hdr)
+        self._page.add(self._grp_hdr)
 
         self._combo_sdr_eotf = Adw.ComboRow(title="SDR EOTF")
         self._combo_sdr_eotf.set_model(Gtk.StringList.new(["Global", "sRGB", "Gamma 2.2"]))
@@ -329,7 +333,9 @@ class PropertiesPanel(Adw.PreferencesPage):
         self._spin_sdr_sat.set_sensitive(is_hyprland)
 
         # Default monitor: Sway has no equivalent option
-        self._sw_default.set_sensitive(backend in ("hyprland", "niri", "umbriel"))
+        has_default = backend in ("hyprland", "niri", "umbriel")
+        self._sw_default.set_sensitive(has_default)
+        self._sw_default.set_tooltip_text(None if has_default else "Not available on Sway")
 
         # Reserved Area: Hyprland only
         self._grp_reserved.set_sensitive(is_hyprland)
@@ -374,9 +380,15 @@ class PropertiesPanel(Adw.PreferencesPage):
         """Lock the Enabled switch (e.g. for clamshell-managed monitors)."""
         self._enabled_locked = locked
         self._sw_enabled.set_sensitive(not locked)
-        self._sw_enabled.set_subtitle(
-            "Managed by clamshell mode" if locked else "",
-        )
+        hint = "Managed by clamshell mode" if locked else ""
+        self._sw_enabled.set_tooltip_text(hint or "Enabled")
+        if self._picker is not None:
+            self._picker.set_hint(hint)
+
+    def set_picker(self, picker: Gtk.Widget) -> None:
+        """Put the monitor picker in the header row."""
+        self._picker = picker
+        self._picker_slot.append(picker)
 
     def set_mirror_monitors(self, names: list[str]) -> None:
         """Update the mirror dropdown with the monitors the selected one can mirror."""
@@ -397,8 +409,6 @@ class PropertiesPanel(Adw.PreferencesPage):
 
         self.set_sensitive(True)
 
-        self._lbl_name.set_label(monitor.name or "—")
-        self._lbl_desc.set_label(monitor.description or "—")
         self._sw_enabled.set_active(monitor.enabled)
         self._sw_enabled.set_sensitive(not self._enabled_locked)
 

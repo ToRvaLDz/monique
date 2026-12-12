@@ -36,3 +36,18 @@ def header_subtitle(compositor: str, total: int, enabled: int) -> str:
     """Sottotitolo dell'header, es. ``Hyprland · 4 monitors, 3 active``."""
     noun = "monitor" if total == 1 else "monitors"
     return f"{compositor}{SEP}{total} {noun}, {enabled} active"
+
+
+def picker_subtitle(m: MonitorConfig, use_port_names: bool = False) -> str:
+    """Riga sotto il nome nel selettore: ``porta · produttore seriale``."""
+    maker = " ".join(p for p in (m.make, m.serial) if p)
+    if use_port_names or monitor_title(m, use_port_names) == m.name:
+        return maker or m.name
+    return SEP.join(p for p in (m.name, maker) if p)
+
+
+def picker_detail(m: MonitorConfig) -> str:
+    """Dettaglio di una riga del popover: ``porta · W × H``, solo porta se disabilitato."""
+    if not m.enabled:
+        return m.name
+    return f"{m.name}{SEP}{format_size(m)}"

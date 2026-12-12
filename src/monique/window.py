@@ -5,10 +5,11 @@ from __future__ import annotations
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Gdk, Adw, GLib, Gio, GObject, Pango
+from gi.repository import Gtk, Gdk, Adw, GLib, Gio, GObject
 
 from .canvas import MonitorCanvas
 from .canvas_toolbar import CanvasToolbar
+from .monitor_picker import MonitorPicker, PickerItem
 from .osd import MonitorOSD
 from .profile_menu import ProfileMenu, ProfileSelection
 from .profile_state import revert_target
@@ -28,7 +29,7 @@ from .sway import SwayIPC
 from .umbriel import UmbrielIPC
 from .detect import NO_COMPOSITOR_MESSAGE, detect_backend
 from .umbriel_config import restore_config_settings
-from .ui_text import header_subtitle
+from .ui_text import header_subtitle, monitor_title, picker_detail, picker_subtitle
 from .utils import (
     HYPR_FORMAT_BOTH,
     HYPR_FORMAT_LEGACY,
@@ -130,8 +131,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._current_modified_profile: Profile | None = None
         self._lid_closed: bool = False
         self._inhibit_monitor_switch: bool = False
-        self._monitor_labels_compact: list[str] = []
-        self._monitor_labels_full: list[str] = []
+        self._monitor_items: list[PickerItem] = []
         self._app_settings = load_app_settings()
         # time of last successful application of curr config (0 = never applied since change)
         self._last_applied_time: float = 0.0
@@ -189,8 +189,8 @@ class MainWindow(Adw.ApplicationWindow):
         # Split view: canvas + properties
         self._split.set_collapsed(False)
         self._split.set_sidebar_position(Gtk.PackType.END)
-        self._split.set_max_sidebar_width(380)
-        self._split.set_min_sidebar_width(300)
+        self._split.set_max_sidebar_width(360)
+        self._split.set_min_sidebar_width(360)
 
         # Canvas
         self._canvas = MonitorCanvas()
@@ -209,9 +209,7 @@ class MainWindow(Adw.ApplicationWindow):
         ))
         self._split.set_content(overlay)
 
-        # Properties panel in a scrolled window
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # Properties panel: scorre da sé, il selettore monitor sta nel suo header
         self._props = PropertiesPanel()
         if isinstance(self._ipc, NiriIPC):
             self._props.set_compositor("niri")
@@ -226,36 +224,12 @@ class MainWindow(Adw.ApplicationWindow):
                 hyprland_icc=self._ipc.supports_icc,
             )
         self._props.connect("property-changed", self._on_property_changed)
-        scroll.set_child(self._props)
-        scroll.set_hexpand(True)
-        scroll.set_vexpand(True)
 
-        # Sidebar: monitor picker (quick access to disabled monitors too) above
-        # the properties panel
-        picker = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        picker.set_margin_start(12)
-        picker.set_margin_end(12)
-        picker.set_margin_top(12)
-        picker.set_margin_bottom(6)
-
-        picker_title = Gtk.Label(label="Select Monitor", xalign=0)
-        picker_title.add_css_class("heading")
-        picker.append(picker_title)
-
-        self._monitor_dropdown = Gtk.DropDown(hexpand=True)
-        self._monitor_dropdown.set_tooltip_text("Select monitor")
-        self._monitor_dropdown.set_sensitive(False)
-        self._build_monitor_dropdown_factories()
-        self._monitor_dropdown.connect(
-            "notify::selected", self._on_monitor_dropdown_selected
-        )
-        picker.append(self._monitor_dropdown)
-
-        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        sidebar.append(picker)
-        sidebar.append(Gtk.Separator())
-        sidebar.append(scroll)
-        self._split.set_sidebar(sidebar)
+        # Monitor picker (also reaches disabled monitors)
+        self._monitor_picker = MonitorPicker()
+        self._monitor_picker.connect("monitor-chosen", self._on_monitor_dropdown_selected)
+        self._props.set_picker(self._monitor_picker)
+        self._split.set_sidebar(self._props)
 
         # Toast overlay + header in una ToolbarView
         self._toast_overlay = Adw.ToastOverlay()
@@ -359,39 +333,6 @@ class MainWindow(Adw.ApplicationWindow):
         self._window_title.set_subtitle(
             header_subtitle(self._compositor_name(), len(self._monitors), enabled)
         )
-
-    def _build_monitor_dropdown_factories(self) -> None:
-        """Show a compact label in the button and the full one in the popup."""
-        btn_factory = Gtk.SignalListItemFactory()
-
-        def setup_btn(factory, list_item):
-            list_item.set_child(
-                Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            )
-
-        def bind_btn(factory, list_item):
-            pos = list_item.get_position()
-            labels = self._monitor_labels_compact
-            list_item.get_child().set_label(
-                labels[pos] if 0 <= pos < len(labels) else ""
-            )
-
-        btn_factory.connect("setup", setup_btn)
-        btn_factory.connect("bind", bind_btn)
-
-        list_factory = Gtk.SignalListItemFactory()
-
-        def setup_list(factory, list_item):
-            list_item.set_child(Gtk.Label(xalign=0))
-
-        def bind_list(factory, list_item):
-            list_item.get_child().set_label(list_item.get_item().get_string())
-
-        list_factory.connect("setup", setup_list)
-        list_factory.connect("bind", bind_list)
-
-        self._monitor_dropdown.set_factory(btn_factory)
-        self._monitor_dropdown.set_list_factory(list_factory)
 
     def _on_preferences(self, action: Gio.SimpleAction, param) -> None:
         """Show the preferences dialog."""
@@ -926,64 +867,49 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ── Monitor picker ───────────────────────────────────────────────
 
-    def _monitor_label(self, m: MonitorConfig) -> tuple[str, str]:
-        """Return the (compact, full) dropdown labels for a monitor."""
-        port = m.name or ""
-        desc = m.description or ""
+    def _picker_items(self) -> list[PickerItem]:
+        """Build the picker rows; titles honour the ``use_port_names`` setting."""
         use_port = self._app_settings.get("use_port_names", False)
-
-        if use_port or not desc:
-            full = compact = port or desc or "?"
-        else:
-            full = f"{desc} ({port})" if port and port not in desc else desc
-            compact = f"{desc[:14].rstrip()}… ({port})" if len(desc) > 14 and port else desc
-
-        if not m.enabled:
-            full += " — disabled"
-            compact += " — disabled"
-        return compact, full
+        return [
+            PickerItem(
+                title=monitor_title(m, use_port),
+                subtitle=picker_subtitle(m, use_port),
+                detail=picker_detail(m),
+                enabled=m.enabled,
+            )
+            for m in self._monitors
+        ]
 
     def _refresh_monitor_dropdown(self) -> None:
         """Rebuild the monitor picker and sync it with the canvas selection."""
-        compact_labels: list[str] = []
-        full_labels: list[str] = []
-        for m in self._monitors:
-            compact, full = self._monitor_label(m)
-            compact_labels.append(compact)
-            full_labels.append(full)
+        items = self._picker_items()
 
-        # Avoid rebuilding the model on every property tweak: it would close
+        # Avoid rebuilding the list on every property tweak: it would close
         # an open popover and needlessly re-bind all rows.
-        if (compact_labels != self._monitor_labels_compact
-                or full_labels != self._monitor_labels_full):
-            self._monitor_labels_compact = compact_labels
-            self._monitor_labels_full = full_labels
+        if items != self._monitor_items:
+            self._monitor_items = items
             self._inhibit_monitor_switch = True
-            self._monitor_dropdown.set_model(Gtk.StringList.new(full_labels))
+            self._monitor_picker.set_monitors(items)
             self._inhibit_monitor_switch = False
 
-        self._monitor_dropdown.set_sensitive(bool(self._monitors))
         self._sync_monitor_dropdown(self._canvas.selected_index)
         self._update_subtitle()
 
     def _sync_monitor_dropdown(self, index: int) -> None:
-        """Reflect a canvas selection in the monitor dropdown."""
+        """Reflect a canvas selection in the monitor picker."""
         if self._inhibit_monitor_switch:
             return
-        model = self._monitor_dropdown.get_model()
-        n_items = model.get_n_items() if model is not None else 0
         self._inhibit_monitor_switch = True
-        if 0 <= index < n_items:
-            self._monitor_dropdown.set_selected(index)
+        if 0 <= index < len(self._monitor_items):
+            self._monitor_picker.set_selected(index)
         else:
-            self._monitor_dropdown.set_selected(Gtk.INVALID_LIST_POSITION)
+            self._monitor_picker.set_selected(-1)
         self._inhibit_monitor_switch = False
 
-    def _on_monitor_dropdown_selected(self, dropdown: Gtk.DropDown, pspec) -> None:
-        """Select the monitor picked from the top dropdown."""
+    def _on_monitor_dropdown_selected(self, picker: MonitorPicker, idx: int) -> None:
+        """Select the monitor picked from the sidebar header."""
         if self._inhibit_monitor_switch:
             return
-        idx = dropdown.get_selected()
         if 0 <= idx < len(self._monitors):
             self._canvas.selected_index = idx
             self._canvas.center_on(idx)
