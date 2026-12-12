@@ -7,7 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk, GLib, GObject, Adw
 
-from .ui_text import UNSET, format_unset
+from .ui_text import UNSET, format_unset, parse_unset
 
 
 def fix_spin_icons(widget: Gtk.Widget) -> None:
@@ -96,11 +96,12 @@ class LinkedTabs(Gtk.Box):
 
 
 class UnsetStepRow(Adw.ActionRow):
-    """Riga con valore e pulsanti −/+, dove -1 si mostra come ``Unset``.
+    """Riga con campo di testo e pulsanti −/+, dove -1 si mostra come ``Unset``.
 
     Un SpinRow non può farlo: PyGObject non riesce a scrivere il testo
     "Unset" nel campo del segnale ``output`` né a restituire il valore dal
-    segnale ``input``.  Come nel design, il valore si cambia coi pulsanti.
+    segnale ``input``.  Il campo accetta un numero o ``Unset`` (vuoto vale
+    ``Unset``); il valore si conferma con Invio o lasciando il campo.
     """
 
     __gtype_name__ = "UnsetStepRow"
@@ -114,11 +115,20 @@ class UnsetStepRow(Adw.ActionRow):
         self._hi = hi
         self._value = UNSET
 
-        self._label = Gtk.Label(label=format_unset(UNSET))
-        self._label.add_css_class("numeric")
-        self._label.add_css_class("step-value")
-        self._label.set_valign(Gtk.Align.CENTER)
-        self.add_suffix(self._label)
+        self._entry = Gtk.Entry(text=format_unset(UNSET))
+        self._entry.add_css_class("numeric")
+        self._entry.add_css_class("step-value")
+        self._entry.set_width_chars(6)
+        self._entry.set_max_width_chars(6)
+        self._entry.set_alignment(1.0)
+        self._entry.set_valign(Gtk.Align.CENTER)
+        self._entry.set_tooltip_text(f"Number from 0 to {hi}, or Unset")
+        self._entry.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        self._entry.connect("activate", lambda *_: self._commit_text(False))
+        focus = Gtk.EventControllerFocus()
+        focus.connect("leave", lambda *_: self._commit_text(True))
+        self._entry.add_controller(focus)
+        self.add_suffix(self._entry)
 
         self._minus = Gtk.Button(label="\u2212")
         self._minus.add_css_class("circular")
@@ -149,7 +159,26 @@ class UnsetStepRow(Adw.ActionRow):
         if notify:
             self.emit("value-changed", value)
 
+    def _commit_text(self, revert_invalid: bool) -> None:
+        text = self._entry.get_text()
+        value = UNSET if not text.strip() else parse_unset(text)
+        if value is None:
+            if revert_invalid:
+                # Uscendo dal campo, il testo non valido torna al valore corrente
+                self._entry.remove_css_class("error")
+                self._entry.set_text(format_unset(self._value))
+            else:
+                # Con Invio il testo resta, segnato come errore
+                self._entry.add_css_class("error")
+            return
+        self._entry.remove_css_class("error")
+        self.set_value(value, True)
+        # Riallinea il testo anche se il valore non è cambiato (es. "007")
+        self._sync()
+
     def _sync(self) -> None:
-        self._label.set_label(format_unset(self._value))
+        text = format_unset(self._value)
+        if self._entry.get_text() != text:
+            self._entry.set_text(text)
         self._minus.set_sensitive(self._value > UNSET)
         self._plus.set_sensitive(self._value < self._hi)
