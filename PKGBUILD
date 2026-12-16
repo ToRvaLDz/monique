@@ -1,6 +1,6 @@
 # Maintainer: Marco Migozzi <torvaldz@gmail.com>
 pkgname=monique
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc='MONitor Integrated QUick Editor - graphical monitor configurator for Hyprland, Sway, Niri and Umbriel'
 arch=('any')
