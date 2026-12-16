@@ -13,6 +13,8 @@ def isolated_config(tmp_path, monkeypatch):
     state and would otherwise leak between tests.
     """
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    # Lo stato dei workspace di Umbriel sta nella runtime dir: mai quella vera
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setattr(utils, "_runtime_config_dir", None)
     return tmp_path
 

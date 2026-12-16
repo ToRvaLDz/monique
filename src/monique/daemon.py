@@ -16,6 +16,7 @@ from .dbus_events import SystemBusWatcher
 from .detect import IPCBackend, detect_backend
 from .models import Profile, apply_clamshell, undo_clamshell
 from .profile_manager import ProfileManager
+from . import umbriel_workspaces
 from .utils import get_pinned_profile, load_app_settings, save_active_profile
 
 try:
@@ -30,8 +31,8 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-# Compositori che spostano da soli i workspace di un monitor scollegato
-NATIVE_WORKSPACE_MIGRATION = (NiriIPC, UmbrielIPC)
+# Niri sposta da solo i workspace; Umbriel ha un percorso proprio (umbriel_workspaces)
+NO_GENERIC_MIGRATION = (NiriIPC, UmbrielIPC)
 
 DEBOUNCE_MS = 500
 UDEV_SETTLE_S = 5  # Ignore udev events shortly after applying (config reload triggers DRM events)
@@ -265,6 +266,11 @@ class MonitorDaemon:
 
                 # Snapshot workspaces before applying
                 ws_snapshot = ipc.get_workspaces()
+                migrate = settings.get("migrate_workspaces", True)
+                umbriel_layout = (
+                    umbriel_workspaces.capture(ipc)
+                    if migrate and isinstance(ipc, UmbrielIPC) else None
+                )
 
                 log.info("Applying profile: %s", profile.name)
                 update_sddm = settings.get("update_sddm", True)
@@ -281,8 +287,11 @@ class MonitorDaemon:
                 self._last_applied_fingerprint = set(fingerprint)
                 save_active_profile(profile.name)
 
-                # Migrate orphaned workspaces (Niri and Umbriel handle this natively)
-                if not isinstance(ipc, NATIVE_WORKSPACE_MIGRATION) and settings.get("migrate_workspaces", True):
+                # Migrate orphaned workspaces (Niri handles this natively)
+                if umbriel_layout is not None:
+                    umbriel_workspaces.settle(
+                        ipc, umbriel_layout, umbriel_workspaces.enabled_keys(ipc, profile))
+                elif migrate and not isinstance(ipc, NO_GENERIC_MIGRATION):
                     self._migrate_orphaned_workspaces(ipc, profile, ws_snapshot)
             else:
                 # No matching profile found.

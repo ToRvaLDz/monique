@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gtk, Gdk, Adw, GLib, Gio, GObject
 
+from . import umbriel_workspaces
 from .canvas import MonitorCanvas
 from .canvas_toolbar import CanvasToolbar
 from .monitor_picker import MonitorPicker, PickerItem
@@ -91,7 +92,7 @@ def _detect_ipc() -> tuple[HyprlandIPC | NiriIPC | SwayIPC | UmbrielIPC, bool]:
     return ipc, True
 
 
-# Compositori senza workspace rules né migrazione: workspace per monitor, nativi
+# Compositori senza workspace rules: workspace per monitor, nativi
 NO_WORKSPACE_RULES = (NiriIPC, UmbrielIPC)
 
 CONFIRM_TIMEOUT = 10  # seconds
@@ -489,8 +490,8 @@ class MainWindow(Adw.ApplicationWindow):
             row_no_dm.add_css_class("dim-label")
             grp_dm.add(row_no_dm)
 
-        # ── Workspaces group (Niri and Umbriel handle migration natively) ──
-        if not isinstance(self._ipc, NO_WORKSPACE_RULES):
+        # ── Workspaces group (Niri handles migration natively) ──
+        if not isinstance(self._ipc, NiriIPC):
             grp_ws = Adw.PreferencesGroup(
                 title="Workspaces",
                 description="Configure workspace behavior on monitor changes",
@@ -1348,6 +1349,12 @@ class MainWindow(Adw.ApplicationWindow):
         # Snapshot workspaces (for revert)
         self._ws_snapshot = self._ipc.get_workspaces()
         self._migrated_workspaces: list[tuple[str, str]] = []
+        migrate = self._app_settings.get("migrate_workspaces", True)
+        umbriel_layout = None
+        self._umbriel_revert_keys: list[str] = []
+        if migrate and isinstance(self._ipc, UmbrielIPC):
+            umbriel_layout = umbriel_workspaces.capture(self._ipc)
+            self._umbriel_revert_keys = umbriel_workspaces.live_enabled_keys(self._ipc)
 
         created_paths = [path for path in config_paths if not path.exists()]
 
@@ -1379,8 +1386,14 @@ class MainWindow(Adw.ApplicationWindow):
                     path.unlink()
             return
 
-        # Migrate orphaned workspaces if setting is on (Niri and Umbriel do it natively)
-        if not isinstance(self._ipc, NO_WORKSPACE_RULES) and self._app_settings.get("migrate_workspaces", True):
+        # Migrate orphaned workspaces if setting is on (Niri does it natively)
+        if umbriel_layout is not None:
+            enabled = umbriel_workspaces.enabled_keys(self._ipc, profile)
+            umbriel_workspaces.settle(self._ipc, umbriel_layout, enabled)
+            # Su un revert il principale resta quello del profilo, se era acceso
+            self._umbriel_revert_keys.sort(
+                key=lambda k: enabled.index(k) if k in enabled else len(enabled))
+        elif migrate and not isinstance(self._ipc, NO_WORKSPACE_RULES):
             self._migrate_orphaned_workspaces(profile)
 
         # Show confirmation dialog with countdown
@@ -1491,6 +1504,8 @@ class MainWindow(Adw.ApplicationWindow):
             except (OSError, RuntimeError) as e:
                 log.debug("Could not restore workspace %s: %s", ws_name, e)
         self._migrated_workspaces = []
+        umbriel_layout = (
+            umbriel_workspaces.capture(self._ipc) if self._umbriel_revert_keys else None)
 
         restored = False
         for path in self._confirm_conf_paths:
@@ -1507,6 +1522,8 @@ class MainWindow(Adw.ApplicationWindow):
             except (OSError, RuntimeError) as e:
                 self._toast(f"Revert reload failed: {e}")
                 return
+            umbriel_workspaces.settle(
+                self._ipc, umbriel_layout, self._umbriel_revert_keys)
 
             # Backup restored; GUI left untouched to avoid disrupting user's current
             # editing/viewing session

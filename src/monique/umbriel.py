@@ -169,6 +169,14 @@ class UmbrielIPC:
         """Query the workspaces (each entry carries its ``output``)."""
         return self._request({"cmd": "workspaces"})
 
+    def get_windows(self) -> list[dict]:
+        """Query the windows (each entry carries its ``workspace`` id)."""
+        return self._request({"cmd": "windows"})
+
+    def action(self, name: str, **fields: object) -> None:
+        """Run a compositor action; a refusal raises RuntimeError."""
+        self._request({"cmd": "action", "action": name, **fields})
+
     def reload(self) -> None:
         """No-op: Umbriel reloads config files live on save."""
 

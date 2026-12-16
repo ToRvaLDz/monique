@@ -64,9 +64,13 @@ def _apply(profile: Profile, ipc: IPCBackend, mgr: ProfileManager, *, pin: bool)
     *pin* marks an explicit user choice the daemon must respect for the
     monitors connected right now; an automatic pick clears the pin.
     """
+    from . import umbriel_workspaces
+    from .umbriel import UmbrielIPC
     from .utils import load_app_settings
 
     settings = load_app_settings()
+    migrate = isinstance(ipc, UmbrielIPC) and settings.get("migrate_workspaces", True)
+    layout = umbriel_workspaces.capture(ipc) if migrate else None
     connected = [m.description for m in ipc.get_monitors() if m.description]
     ipc.apply_profile(
         profile,
@@ -74,6 +78,9 @@ def _apply(profile: Profile, ipc: IPCBackend, mgr: ProfileManager, *, pin: bool)
         update_greetd=settings.get("update_greetd", True),
         use_description=not settings.get("use_port_names", False),
     )
+    if layout is not None:
+        umbriel_workspaces.settle(
+            ipc, layout, umbriel_workspaces.enabled_keys(ipc, profile))
     save_active_profile(profile.name)
     if pin and connected:
         save_pinned_profile(profile.name, connected)

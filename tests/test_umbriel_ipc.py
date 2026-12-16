@@ -166,8 +166,8 @@ def test_reload_is_a_no_op():
     assert UmbrielIPC().reload() is None
 
 
-def test_there_is_no_workspace_migration():
-    # Umbriel sposta da solo i workspace: nessun move_workspace_to_monitor
+def test_there_is_no_migration_by_workspace_name():
+    # La migrazione per nome di workspace non vale qui: vedi umbriel_workspaces
     assert not hasattr(UmbrielIPC, "move_workspace_to_monitor")
 
 

@@ -218,7 +218,7 @@ Or enable the systemd user service:
 systemctl --user enable --now moniqued
 ```
 
-The daemon auto-detects the active compositor and listens for monitor hotplug events. When a monitor is connected or disconnected, it waits 500ms (debounce) then applies the best matching profile. On Niri, the daemon uses udev DRM events (via `pyudev`) for reliable hardware hotplug detection. Orphaned workspaces are automatically migrated to the primary monitor on Hyprland/Sway (Niri and Umbriel move them natively) (configurable via **Preferences > Migrate workspaces**).
+The daemon auto-detects the active compositor and listens for monitor hotplug events. When a monitor is connected or disconnected, it waits 500ms (debounce) then applies the best matching profile. On Niri, the daemon uses udev DRM events (via `pyudev`) for reliable hardware hotplug detection. Orphaned workspaces are automatically migrated to the primary monitor on Hyprland, Sway and Umbriel (Niri moves them natively) (configurable via **Preferences > Migrate workspaces**). On Umbriel this covers monitors a profile disables, and the workspaces return when their monitor is enabled again; physically unplugged monitors are left to Umbriel's own evacuation.
 
 A profile you apply explicitly (from the GUI or with `--switch-profile`) is remembered for the set of monitors connected at that moment: whenever exactly those monitors are connected, the daemon re-applies your choice instead of picking the best match on its own. This keeps a monitor you disabled switched off even when it drops into standby and comes back as connected. Connecting a different set of monitors falls back to best-match; applying an unsaved layout or running `--detect-profile` clears the remembered choice.
 

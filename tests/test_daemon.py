@@ -517,3 +517,23 @@ def test_umbriel_config_error_is_logged_not_raised() -> None:
     asyncio.run(MonitorDaemon()._apply_best_profile(ipc, force=True))
 
     assert ipc.applied == []
+
+
+def test_umbriel_apply_settles_workspaces_unless_turned_off(monkeypatch) -> None:
+    """The daemon uses the Umbriel path, and the preference switches it off."""
+    from monique import umbriel_workspaces
+
+    calls: list[object] = []
+    layout = umbriel_workspaces.Layout()
+    monkeypatch.setattr(umbriel_workspaces, "capture", lambda ipc: layout)
+    monkeypatch.setattr(
+        umbriel_workspaces, "settle", lambda ipc, before, enabled: calls.append((before, enabled)))
+    _save_profiles()
+    ipc = _FakeUmbriel(_FOUR)
+
+    asyncio.run(MonitorDaemon()._apply_best_profile(ipc, force=True))
+    assert calls == [(layout, ["LG HDR 4K", "AOC 2757", "Samsung C27JG5x"])]
+
+    save_app_settings({"migrate_workspaces": False})
+    asyncio.run(MonitorDaemon()._apply_best_profile(ipc, force=True))
+    assert len(calls) == 1
