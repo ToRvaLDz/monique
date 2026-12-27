@@ -122,9 +122,11 @@ def select_current(
     else:
         for i, entry in enumerate(entries):
             if entry.kind == "size" and entry.size == (w, h):
-                for j, offered in enumerate(rate_values((w, h), available_modes)):
-                    if abs(offered - rate) <= RATE_TOLERANCE:
-                        return Selection(i, j, False, None)
+                rates = rate_values((w, h), available_modes)
+                if rates:
+                    closest = min(range(len(rates)), key=lambda j: abs(rates[j] - rate))
+                    if abs(rates[closest] - rate) <= RATE_TOLERANCE:
+                        return Selection(i, closest, False, None)
                 break
     label = f"Custom: {w}{TIMES}{h} @ {format_custom_rate(rate)} Hz"
     return Selection(_custom_index(entries), None, True, label)
