@@ -64,6 +64,24 @@ def test_exact_match_in_sway_notation():
     assert sel.custom is False
 
 
+def test_nearby_rate_does_not_mask_exact_match():
+    modes = ["1920x1080@59.940Hz", "1920x1080@59.945Hz"]
+    entries = resolution_entries(SWAY_ALL, modes)
+    sel = select_current(entries, modes, ResolutionMode.EXPLICIT, 1920, 1080, 59.945)
+    assert sel.rate_index == 1
+    assert apply_choice(entries[sel.entry_index], sel.rate_index, 1920, 1080, 59.945, modes) == (
+        ResolutionMode.EXPLICIT, 1920, 1080, 59.945,
+    )
+
+
+def test_rounded_rate_selects_closest_offer_in_either_order():
+    modes = ["1920x1080@59.940Hz", "1920x1080@59.945Hz"]
+    for offered, expected in [(modes, 1), (modes[::-1], 0)]:
+        entries = resolution_entries(SWAY_ALL, offered)
+        sel = select_current(entries, offered, ResolutionMode.EXPLICIT, 1920, 1080, 59.944)
+        assert sel.rate_index == expected
+
+
 def test_size_match_with_an_off_rate_is_custom():
     modes = ["2560x1440@144.00Hz", "2560x1440@60.00Hz"]
     entries = resolution_entries(SWAY_ALL, modes)
