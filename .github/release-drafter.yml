@@ -20,7 +20,7 @@ categories:
       - test
       - perf
 
-change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS"
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) @$CHANGE_AUTHOR"
 change-title-escapes: '\<*_&'
 
 version-resolver:
