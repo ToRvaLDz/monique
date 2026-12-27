@@ -1,55 +1,65 @@
 name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
 
+# Categoria e versione si ricavano dal titolo della PR (conventional commits,
+# imposto da pr-title.yml), così valgono anche per le PR da fork, dove un
+# autolabeler non avrebbe i permessi. Le etichette restano come alternativa manuale.
 categories:
   - title: "🚀 Features"
-    labels:
-      - feature
-      - enhancement
+    semver-increment: minor
+    exclusive: true
+    when:
+      - conventional:
+          type: feat
+      - labels:
+          - feature
+          - enhancement
   - title: "🐛 Bug Fixes"
-    labels:
-      - fix
-      - bugfix
-      - bug
+    exclusive: true
+    when:
+      - conventional:
+          type: fix
+      - labels:
+          - fix
+          - bugfix
+          - bug
   - title: "🧰 Maintenance"
-    labels:
-      - chore
-      - refactor
-      - ci
-      - docs
-      - test
-      - perf
+    exclusive: true
+    when:
+      - conventional:
+          types:
+            - chore
+            - refactor
+            - ci
+            - docs
+            - test
+            - perf
+            - build
+            - style
+            - revert
+      - labels:
+          - chore
+          - refactor
+          - ci
+          - docs
+          - test
+          - perf
+  # Solo per il calcolo della versione, senza sezione nelle note
+  - type: version-resolver
+    semver-increment: major
+    when:
+      - conventional:
+          breaking: true
+      - label: major
+  - type: version-resolver
+    semver-increment: minor
+    when:
+      label: minor
 
 change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) @$CHANGE_AUTHOR"
 change-title-escapes: '\<*_&'
-
-version-resolver:
-  major:
-    labels:
-      - major
-  minor:
-    labels:
-      - minor
-      - feature
-  patch:
-    labels:
-      - patch
-      - fix
-      - chore
-  default: patch
 
 template: |
   ## Changes
 
   $CHANGES
-
-autolabeler:
-  - label: feature
-    title:
-      - '/^feat(\(.+\))?:/'
-  - label: fix
-    title:
-      - '/^fix(\(.+\))?:/'
-  - label: chore
-    title:
-      - '/^(chore|refactor|ci|docs|test|perf|build|style)(\(.+\))?:/'
