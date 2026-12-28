@@ -41,7 +41,7 @@ echo "  - README.md (badges)"
 echo ""
 
 git -C "$ROOT" add pyproject.toml PKGBUILD src/monique/window.py README.md
-git -C "$ROOT" commit -m "Bump version to $NEW"
+git -C "$ROOT" commit -m "chore: bump version to $NEW"
 git -C "$ROOT" tag "v$NEW"
 
 echo ""
